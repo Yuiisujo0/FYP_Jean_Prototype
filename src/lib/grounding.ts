@@ -13,7 +13,10 @@
  *   missing_join    the request names a column that only another uploaded dataset has ("the country of its supplier"),
  *                   that dataset shares exactly one column with this one, and nothing joins it;
  *   unused_number   the request names a number ("attendance under 70") that no step uses;
- *   lost_not        the request says "not" / "except" right before a value, but the filter keeps that value (== or in).
+ *   lost_not        the request says "not" / "except" right before a value, but the filter keeps that value (== or in);
+ *   yes_no_value    a yes/no column is compared with True / False / 1 / 0 (the model cannot see that it holds words);
+ *   extra_columns   a step keeps only some columns, but the request never asks for particular columns;
+ *   wrong_sort      the request ranks by a number column ("the largest fines") but the rows are sorted by a text column.
  *
  * Privacy: a finding quotes only words the user typed themselves, plus column names and the engine's own words. It never
  * contains a cell value the user did not already write in the request. Whether a word occurs in a column is stated
@@ -24,7 +27,8 @@
 import type { Step } from '../types';
 import { conditionComparisons, mixesAndOr } from './engine.ts';
 
-export type GroundingKind = 'unused_value' | 'wrong_column' | 'invented_value' | 'no_sort' | 'mixed_logic' | 'wrong_dataset' | 'missing_join' | 'unused_number' | 'lost_not';
+export type GroundingKind = 'unused_value' | 'wrong_column' | 'invented_value' | 'no_sort' | 'mixed_logic' | 'wrong_dataset' | 'missing_join' | 'unused_number' | 'lost_not'
+  | 'yes_no_value' | 'extra_columns' | 'wrong_sort';
 
 export interface Finding {
   kind: GroundingKind;
@@ -35,8 +39,11 @@ export interface Finding {
   column?: string;
   /** unused_value: the value as written in the data. wrong_column / invented_value: the value the filter uses. */
   value?: string;
-  /** wrong_column: the column that really holds the value. */
+  /** wrong_column: the column that really holds the value. yes_no_value: the word the column uses for that answer.
+   *  wrong_sort: the number column the request ranks by. Used by the rules only, never put in `text`. */
   other?: string;
+  /** wrong_sort: the request asks for the highest (true) or the lowest (false); absent when it does not say. */
+  desc?: boolean;
   /** unused_value: the request says "not", "except", ... right before the value. */
   negated?: boolean;
   /** invented_value: the word does appear in the request, but is not a value of any column. */
@@ -91,6 +98,18 @@ function indexTable(columns: string[], rows: Record<string, string>[]): Index {
     if (all.size <= MAX_DISTINCT) values.set(c, seen);
   }
   return { values, written, distinct };
+}
+
+const TRUE_WORDS = new Set(['yes', 'true', 'y', 't', '1']);
+const FALSE_WORDS = new Set(['no', 'false', 'n', 'f', '0']);
+/** How a column writes yes and no, when it holds exactly those two answers as words (yes/no, Y/N, true/false). */
+function yesNoWords(index: Index, column: string): { yes: string; no: string } | null {
+  const vals = index.values.get(column);
+  if (!vals || vals.size !== 2 || index.distinct.get(column) !== 2) return null;
+  const yes = [...vals].find(v => TRUE_WORDS.has(v));
+  const no = [...vals].find(v => FALSE_WORDS.has(v));
+  if (!yes || !no) return null;
+  return { yes: index.written.get(yes) ?? yes, no: index.written.get(no) ?? no };
 }
 
 const FILLER = new Set(('a an the of in on at to for from by with and or not no is are was were be been do does did me my i we you it its this that these those '
@@ -148,6 +167,14 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
   // 2 and 3. A filter value in the wrong column, or one the request never mentions.
   const checked = new Set<string>();
   for (const c of comparisons) {
+    // A yes/no column compared with True / False / 1 / 0: the model guessed the format, the meaning is clear.
+    const yn = ['==', '=', '!='].includes(c.op) ? yesNoWords(index, c.column) : null;
+    const lit = norm(c.literal);
+    if (yn && (TRUE_WORDS.has(lit) || FALSE_WORDS.has(lit))) {
+      const want = TRUE_WORDS.has(lit) ? yn.yes : yn.no;
+      if (norm(want) !== lit) out.push({ kind: 'yes_no_value', stepId: c.stepId, column: c.column, value: c.literal, other: want, text: `The filter compares ${c.column} with “${c.literal}”, but ${c.column} holds its answers as words, not as true / false or 1 / 0.` });
+      continue;
+    }
     if (!['==', '=', '!=', 'in', 'not in'].includes(c.op) || isNumeric(c.literal)) continue;
     const n = norm(c.literal);
     const key = `${c.column}|${n}`;
@@ -195,7 +222,9 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
   const own = new Set(input.columns.map(norm));
   const joined = new Set(steps.filter(s => s.type === 'TRANSFORM').map(s => /^\s*join\s+(.+?)\s+on\b/i.exec(s.config.operation ?? '')?.[1].trim().toLowerCase()).filter(Boolean));
   const source = steps.find(s => s.type === 'READ_CSV')?.config.file ?? '';
-  const asks = new Set(contentWords(request).flatMap(forms));
+  // "employees" in a request about the employees table names that table, not another table's `employee` column.
+  const ownName = new Set(contentWords(source.replace(/\.[a-z0-9]+$/i, '')).flatMap(forms));
+  const asks = new Set(contentWords(request).filter(w => !forms(w).some(f => ownName.has(f))).flatMap(forms));
   const names = (column: string) => { const n = norm(column); return n.includes(' ') ? asked.includes(` ${n} `) : forms(n).some(f => asks.has(f)); };
   for (const d of datasets) {
     if (d.name === source || joined.has(d.name.toLowerCase())) continue;
@@ -213,5 +242,71 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
   if (ranking && !sorts) {
     out.push({ kind: 'no_sort', text: `Your request says “${ranking[0]}”, but no step sorts the rows. A limit alone keeps the first rows in file order. Sort by the column the request is about, then limit.` });
   }
+
+  // 7. A step keeps only some columns, but nothing in the request asks for particular columns. Models add one "to be
+  // helpful", and the person then gets a table without the columns they did not think to mention. A select that feeds
+  // remove duplicates, group or summarise (before or after it) is part of the calculation, so it is left alone.
+  steps.forEach(s => {
+    const m = s.type === 'TRANSFORM' ? /^\s*(?:select|keep)\b\s*(?:columns?\b)?\s*:?\s*(.+)$/i.exec(s.config.operation ?? '') : null;
+    if (!m) return;
+    const others = steps.filter(x => x.type === 'TRANSFORM' && x !== s).map(x => x.config.operation ?? '');
+    if (others.some(op =>/^\s*(?:(?:remove|drop|delete)\s+(?:the\s+)?duplicates?|dedupe|deduplicate|unique|group|summari[sz]e|aggregate)\b/i.test(op))) return;
+    const cols = m[1].split(',').map(c => c.trim()).filter(Boolean);
+    if (!cols.length || asksForColumns(request, cols)) return;
+    out.push({ kind: 'extra_columns', stepId: s.id, text: `A step keeps only the columns ${cols.join(', ')}, but the request does not ask for particular columns, so the other columns are left out of the result.` });
+  });
+
+  // 8. "The largest fines" sorted by a text column (borrower): the ranking is by the one number column the request names.
+  if (ranking) {
+    const numeric = new Set(input.columns.filter(c => {
+      let filled = 0, numbers = 0;
+      for (const r of input.rows) { const v = (r[c] ?? '').trim(); if (!v) continue; filled++; if (isNumeric(v)) numbers++; }
+      return filled > 0 && numbers / filled >= 0.8;
+    }));
+    const named = [...numeric].filter(c => mentionsColumn(request, c, ownName));
+    for (const s of steps) {
+      const m = s.type === 'TRANSFORM' ? /^\s*(?:sort|order)(?:\s+by)?\s+(.+?)(?:\s+(?:asc|desc|ascending|descending))?\s*$/i.exec(s.config.operation ?? '') : null;
+      const column = m ? input.columns.find(c => norm(c) === norm(m[1])) : undefined;
+      if (!column || numeric.has(column) || named.length !== 1) continue;
+      const desc = HIGH.test(request) ? true : LOW.test(request) ? false : undefined;
+      out.push({ kind: 'wrong_sort', stepId: s.id, column, other: named[0], desc, text: `Your request asks for the ${ranking[0]} by ${named[0]}, but the rows are sorted by ${column}, which holds text.` });
+    }
+  }
   return out;
+}
+
+const HIGH = /\b(most|highest|top|best|largest|biggest|longest|greatest|dearest|newest)\b/i;
+const LOW = /\b(least|lowest|worst|cheapest|smallest|shortest|oldest)\b/i;
+
+/** Where in the request's words a column is named: by one of its own words (not filler, not the table's own name). */
+function columnMentions(words: string[], column: string, ownName: Set<string> = new Set()): number[] {
+  const parts = new Set(norm(column).split(' ').filter(w => w.length > 2 && !FILLER.has(w)).flatMap(forms));
+  const at: number[] = [];
+  words.forEach((w, i) => { if (forms(w).some(f => parts.has(f) && !ownName.has(f))) at.push(i); });
+  return at;
+}
+const mentionsColumn = (request: string, column: string, ownName?: Set<string>) => columnMentions(norm(request).split(' '), column, ownName).length > 0;
+
+const ASKS_FOR_COLUMNS = /\b(only|just|showing|show me|show the|show their|list the|give me|with the|with their|with its|how much|what is|what are|and their|and its|and the)\b/;
+
+/**
+ * Whether the request asks for particular columns: it names one of them next to a word such as "only", "just", "show the",
+ * "with the", "and their" ("the borrower and the fine"), names two of them joined by "and" ("name and course title"), or asks
+ * "who ... what".
+ */
+function asksForColumns(request: string, columns: string[]): boolean {
+  const text = norm(request);
+  const words = text.split(' ');
+  const hits = columns.map(c => columnMentions(words, c));
+  if (/\bwho\b.*\bwhat\b/.test(text)) return true;
+  if (hits.some(h => h.length) && ASKS_FOR_COLUMNS.test(text)) return true;
+  for (let a = 0; a < hits.length; a++) {
+    for (let b = 0; b < hits.length; b++) {
+      if (a === b) continue;
+      for (const i of hits[a]) for (const j of hits[b]) {
+        if (j > i && j - i <= 4 && words.slice(i + 1, j).includes('and')) return true;
+      }
+    }
+  }
+  return false;
 }

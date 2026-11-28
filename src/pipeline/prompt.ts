@@ -17,8 +17,11 @@ export function datasetsText(datasets: DatasetBrief[]): string {
     + "If the request is about this data, set READ_CSV file to the dataset's exact name and use only its column names in conditions.";
 }
 
-export function systemPrompt(retrieved: RetrievedEntry[], datasets: DatasetBrief[] = [], hints = true): string {
-  const patterns = retrieved.map(e => `- ${e.title}: ${e.detail}`).join('\n') || '- (none)';
+/**
+ * The same for every request from one user (it holds their datasets, not the request), so a local model can keep it
+ * cached: only the last message, with the retrieved patterns and the request, is new each time.
+ */
+export function systemPrompt(datasets: DatasetBrief[] = [], hints = true): string {
   const catalogue = hints ? contract.catalogueWithHints : contract.catalogueWithoutHints;
   return `You convert a user's request into a linear automation workflow.
 
@@ -34,17 +37,22 @@ Rules:
 - The last step must be OUTPUT.
 - Fill every parameter with a concrete value taken from the request, for example a FILTER condition such as "stock < 5".
 - Use only as many steps as the request needs, between 2 and 6. Do not add steps the user did not ask for.
-
-Relevant reference patterns:
-${patterns}${datasetsText(datasets)}`;
+- Each request comes with reference patterns of similar requests; use them when they fit.${datasetsText(datasets)}`;
 }
 
+/** The last message: the patterns retrieved for this request, then the request itself. */
+export function requestMessage(prompt: string, retrieved: RetrievedEntry[]): string {
+  const patterns = retrieved.map(e => `- ${e.title}: ${e.detail}`).join('\n') || '- (none)';
+  return `Relevant reference patterns:\n${patterns}\n\nRequest: ${prompt}`;
+}
+
+/** System prompt, one worked example, then this request. Everything before the last message is the same from one request to the next. */
 export function buildMessages(prompt: string, retrieved: RetrievedEntry[], datasets: DatasetBrief[] = [], hints = true): ChatMessage[] {
   return [
-    { role: 'system', content: systemPrompt(retrieved, datasets, hints) },
-    { role: 'user', content: contract.exampleRequest },
+    { role: 'system', content: systemPrompt(datasets, hints) },
+    { role: 'user', content: requestMessage(contract.exampleRequest, []) },
     { role: 'assistant', content: contract.exampleAnswer },
-    { role: 'user', content: prompt },
+    { role: 'user', content: requestMessage(prompt, retrieved) },
   ];
 }
 

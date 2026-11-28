@@ -190,8 +190,9 @@ def datasets_text(datasets: list[dict]) -> str:
     return text
 
 
-def system_prompt(retrieved: list[KnowledgeEntry], datasets: list[dict] | None = None) -> str:
-    patterns = "\n".join(f"- {e.title}: {e.detail}" for e in retrieved) or "- (none)"
+def system_prompt(datasets: list[dict] | None = None) -> str:
+    """The same for every request from one user (it holds their datasets, not the request), so a local model can keep it
+    cached: only the last message, with the retrieved patterns and the request, is new each time."""
     return f"""You convert a user's request into a linear automation workflow.
 
 Use ONLY these operations:
@@ -206,9 +207,13 @@ Rules:
 - The last step must be OUTPUT.
 - Fill every parameter with a concrete value taken from the request, for example a FILTER condition such as "stock < 5".
 - Use only as many steps as the request needs, between 2 and 6. Do not add steps the user did not ask for.
+- Each request comes with reference patterns of similar requests; use them when they fit.{datasets_text(datasets or [])}"""
 
-Relevant reference patterns:
-{patterns}{datasets_text(datasets or [])}"""
+
+def request_message(prompt: str, retrieved: list[KnowledgeEntry]) -> str:
+    """The last message: the patterns retrieved for this request, then the request itself."""
+    patterns = "\n".join(f"- {e.title}: {e.detail}" for e in retrieved) or "- (none)"
+    return f"Relevant reference patterns:\n{patterns}\n\nRequest: {prompt}"
 
 
 def repair_message(issues: list[ValidationIssue]) -> str:
@@ -224,6 +229,17 @@ EXAMPLE_ANSWER = json.dumps({"steps": [
     {"type": "TRANSFORM", "operation": "select temperature, city"},
     {"type": "OUTPUT", "format": "table"},
 ]}, separators=(",", ":"))
+
+
+def build_messages(prompt: str, retrieved: list[KnowledgeEntry], datasets: list[dict] | None = None) -> list[dict]:
+    """System prompt, one worked example, then this request. Everything before the last message is the same from one
+    request to the next."""
+    return [
+        {"role": "system", "content": system_prompt(datasets)},
+        {"role": "user", "content": request_message(EXAMPLE_REQUEST, [])},
+        {"role": "assistant", "content": EXAMPLE_ANSWER},
+        {"role": "user", "content": request_message(prompt, retrieved)},
+    ]
 
 
 # ---------- Draft -> Flow ----------
@@ -325,12 +341,7 @@ async def generate_workflow(prompt: str, model: str | None = None, datasets: lis
     model = model or config.default_model()
     started = time.perf_counter()
     retrieved = retrieve(prompt, mode=retrieval)
-    messages: list[dict] = [
-        {"role": "system", "content": system_prompt(retrieved, datasets)},
-        {"role": "user", "content": EXAMPLE_REQUEST},
-        {"role": "assistant", "content": EXAMPLE_ANSWER},
-        {"role": "user", "content": prompt},
-    ]
+    messages = build_messages(prompt, retrieved, datasets)
     flow, issues, attempts = await _converse(model, messages, prompt)
     return GenerationResult(
         flow=flow, issues=issues, retrieved=retrieved, attempts=attempts,

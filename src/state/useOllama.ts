@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ModelStatus } from '../types';
 import { API_URL } from '../lib/api';
 import { cleanBaseUrl } from '../pipeline/openaiAi';
+import { datasetBriefs } from '../lib/library';
 import { buildMessages, reviseMessages } from '../pipeline/prompt';
 import { ollamaApiBase, ollamaHelp, providerProblem, readProvider, writeProvider, type ProviderConfig } from '../lib/provider';
 
@@ -123,7 +124,10 @@ function warmUp(url: string, model: string, warmed: { current: string }) {
   const prime = (messages: { role: string; content: string }[]) => post('/api/chat', { messages, stream: false, options: { num_predict: 1, temperature: 0 } });
   void (async () => {
     await post('/api/generate', {});
-    await prime(buildMessages('Show the data', []));
-    await prime(reviseMessages('Show the data', [], 'The result has 0 rows.'));
+    // With the user's own datasets (names and columns, as every request sends them): the system prompt then matches the
+    // real one to the end, and the worked example after it is cached too. Only the last message is new per request.
+    const datasets = await datasetBriefs();
+    await prime(buildMessages('Show the data', [], datasets));
+    await prime(reviseMessages('Show the data', [], 'The result has 0 rows.', datasets));
   })().catch(() => {});
 }

@@ -52,17 +52,17 @@ def test_prompt_lists_dataset_names_and_columns_but_never_rows():
     from app.llm import system_prompt
 
     datasets = [{"name": "Stock list", "columns": ["item", "stock"], "rows": [{"item": "SECRET", "stock": "1"}]}]
-    text = system_prompt([], datasets)
+    text = system_prompt(datasets)
     assert "Stock list: columns item, stock" in text
     assert "SECRET" not in text
-    assert "uploaded these datasets" not in system_prompt([], [])
+    assert "uploaded these datasets" not in system_prompt([])
 
 
 def test_prompt_lists_a_seventh_dataset():
     from app.llm import system_prompt
 
     datasets = [{"name": f"table_{i}", "columns": ["id"]} for i in range(1, 8)]
-    assert "- table_7: columns id" in system_prompt([], datasets)
+    assert "- table_7: columns id" in system_prompt(datasets)
 
 
 def test_pattern_retrieval_ranks_by_request_and_seeds_an_empty_table(tmp_path, monkeypatch):

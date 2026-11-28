@@ -207,8 +207,7 @@ export const contract: Contract = {
        },
        "required": [
         "type",
-        "file",
-        "delimiter"
+        "file"
        ]
       },
       {
@@ -225,8 +224,7 @@ export const contract: Contract = {
         }
        },
        "required": [
-        "type",
-        "task"
+        "type"
        ]
       },
       {

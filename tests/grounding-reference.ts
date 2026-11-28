@@ -17,7 +17,7 @@ const all = process.argv.includes('--all');
 let n = 0, flagged = 0;
 for (const t of data.tasks) {
   if (!t.verified || t.split === 'library' && false) continue;
-  if (!all && (t.split === 'holdout2' || t.split === 'holdout3')) continue;
+  if (!all && (t.split === 'holdout2' || t.split === 'holdout3' || t.split === 'holdout4')) continue;
   const steps: Step[] = t.steps.map((s, i) => ({ id: `${t.id}-${i}`, type: s.type, name: s.type, description: '', config: s.config }));
   const r = await runFlow(steps, ctx, () => {}, { dryRun: true });
   const f = groundingFindings(t.request, steps, r.input, outlines, r.rows.length);

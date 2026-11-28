@@ -56,7 +56,7 @@ def draft_json_schema() -> dict:
     """JSON Schema for Ollama's `format` field.
 
     Each step is one of nine variants, one per supported operation. A variant fixes the `type` and lists that
-    operation's parameters as required string fields. So the model cannot emit an unsupported operation or
+    operation's parameters as string fields, the required ones required. So the model cannot emit an unsupported operation or
     forget a required parameter: the constrained decoder simply will not allow it.
     """
     variants = []
@@ -65,7 +65,8 @@ def draft_json_schema() -> dict:
         variants.append({
             "type": "object",
             "properties": {"type": {"type": "string", "enum": [kind.type]}, **{p: {"type": "string"} for p in params}},
-            "required": ["type", *params],
+            # Optional parameters (a CSV delimiter) may be left out and get their defaults: fewer tokens to write.
+            "required": ["type", *kind.required],
         })
     return {
         "type": "object",

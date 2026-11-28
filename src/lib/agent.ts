@@ -17,7 +17,7 @@ import type { AgentRound, Step } from '../types';
 import { observeRun, REVISE_ON, type TestOutcome } from './observe.ts';
 import { describeChanges, reconcile } from './refine.ts';
 import type { DatasetOutline } from './grounding.ts';
-import { repairByRules, repairRunError } from './repair.ts';
+import { repairByRules, repairPhrasing, repairRunError } from './repair.ts';
 
 export interface RevisionReply {
   nodes: Step[];
@@ -57,6 +57,14 @@ export async function checkByRunning(initial: Step[], deps: AgentDeps, maxRevisi
     rounds.push(round);
     deps.onRound?.(round);
   };
+
+  // Operations written in words the engine does not read but whose meaning is plain ("select distinct city") are
+  // rewritten before the first run. A translation, not a guess, so it does not count as one of the revisions.
+  const phrased = deps.rules !== false ? repairPhrasing(steps) : null;
+  if (phrased) {
+    record({ signals: ['skipped_step'], sent: '', outcome: 'repaired', detail: `Before running it: ${phrased.notes.join(' ')}` });
+    steps = phrased.steps;
+  }
 
   for (let revisions = 0; ; revisions++) {
     const outcome = await deps.test(steps);
@@ -121,6 +129,9 @@ const SIGNAL_TEXT: Record<string, string> = {
   missing_join: 'the request names a column from another dataset that nothing joins.',
   unused_number: 'the request names a number that no step uses.',
   lost_not: 'the request says “not” before a value the filter keeps.',
+  yes_no_value: 'a yes/no column is compared with true / false instead of the words it holds.',
+  extra_columns: 'a step keeps only some columns, which the request does not ask for.',
+  wrong_sort: 'the rows are sorted by a text column, not by the number the request ranks by.',
   run_error: 'the run stopped with an error.',
   no_rows: 'the result was empty.',
   skipped_step: 'a step did not run.',

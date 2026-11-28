@@ -12,7 +12,13 @@
  *   wrong_dataset   the request shares words with exactly one other uploaded dataset → read that one instead;
  *   missing_join    the request names a column only another dataset has → join that dataset on the one column both share,
  *                   or read it instead when nothing needs a column only the current dataset has;
- *   lost_not        "not X" in the request, but the filter keeps X → == becomes !=, in becomes not in.
+ *   lost_not        "not X" in the request, but the filter keeps X → == becomes !=, in becomes not in;
+ *   yes_no_value    a yes/no column compared with True / False → compare it with the word the column uses;
+ *   extra_columns   a step keeps columns the request never asked for → take that step out;
+ *   wrong_sort      "the largest fines" sorted by a text column → sort by the number column the request names.
+ *
+ * repairPhrasing rewrites operations the engine does not read but whose meaning is plain ("select distinct city",
+ * "sum salary", "order by price") into the operations it does read. It needs no finding, only the steps.
  *
  * A plan that stops on a column its table does not have gets no findings, so repairRunError handles it the same way.
  *
@@ -24,7 +30,7 @@
  * and the column names (the value written is one the user typed, as it appears in the data).
  */
 import type { Step } from '../types';
-import { tokenize } from './engine.ts';
+import { parseTransform, tokenize } from './engine.ts';
 import type { DatasetOutline, Finding } from './grounding.ts';
 import { makeId } from './id.ts';
 
@@ -94,6 +100,22 @@ function withColumnSwapped(condition: string, column: string, value: string, oth
     if (squash(tokens[i]) !== squash(column) || !['==', '=', '!='].includes(tokens[i + 1])) continue;
     const v = valueAt(tokens, i + 2);
     if (v && v.text.toLowerCase() === value.toLowerCase()) { const next = [...tokens]; next[i] = other; return tidy(next); }
+  }
+  return null;
+}
+
+/** The condition with the value `value` that `column` is compared with replaced by `replacement`. */
+function withValueReplaced(condition: string, column: string, value: string, replacement: string): string | null {
+  let tokens: string[];
+  try { tokens = tokenize(condition); } catch { return null; }
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (squash(tokens[i]) !== squash(column) || !['==', '=', '!='].includes(tokens[i + 1])) continue;
+    const v = valueAt(tokens, i + 2);
+    if (v && v.text.toLowerCase() === value.toLowerCase()) {
+      const next = [...tokens];
+      next.splice(i + 2, v.end - (i + 2), quote(replacement));
+      return tidy(next);
+    }
   }
   return null;
 }
@@ -235,6 +257,50 @@ export function repairRunError(request: string, steps: Step[], error: string, da
   return { steps: work, notes };
 }
 
+const AGG = '(?:count|average|avg|mean|sum|total|min|minimum|max|maximum)';
+const AGG_LIST = new RegExp(`^${AGG}\\b[^,]*(?:,\\s*${AGG}\\b[^,]*)*$`, 'i');
+
+/** Plain-meaning rewrites of one operation the engine does not read; null when there is none. */
+function rephrase(op: string): string[] | null {
+  const text = op.trim().replace(/\s+/g, ' ');
+  let m = /^(?:select|keep)\s+(?:columns?\s+)?distinct\s+(.+)$/i.exec(text) ?? /^(?:distinct|unique values? of)\s+(.+)$/i.exec(text);
+  if (m) return [`select columns ${m[1].trim()}`, 'remove duplicates'];
+  m = /^order\s+by\s+(.+)$/i.exec(text);
+  if (m) return [`sort by ${m[1].trim()}`];
+  m = /^(top|bottom|first|last)\s+(\d+)\s+by\s+(.+?)(?:\s+(asc|desc|ascending|descending))?$/i.exec(text);
+  if (m) {
+    const desc = m[4] ? /^desc/i.test(m[4]) : /^(top|first)$/i.test(m[1]);
+    return [`sort by ${m[3].trim()}${desc ? ' desc' : ''}`, `limit ${m[2]}`];
+  }
+  m = /^(?:limit|top|first)\s+(\d+)\s+(?:rows?|records?|items?|results?)$/i.exec(text);
+  if (m) return [`limit ${m[1]}`];
+  m = new RegExp(`^(${AGG}\\b.*?)\\s+(?:by|per|for each|for every|in each)\\s+([^,:]+)$`, 'i').exec(text);
+  if (m && AGG_LIST.test(m[1].trim())) return [`group by ${m[2].trim()}: ${m[1].trim()}`];
+  if (AGG_LIST.test(text)) return [`summarise: ${text}`];
+  return null;
+}
+
+/**
+ * Operations written in words the engine does not read, but whose meaning is plain, rewritten into ones it does:
+ * "select distinct city" → select columns city + remove duplicates; "sum salary" → summarise: sum salary;
+ * "count by city" → group by city: count; "order by price desc" → sort by price desc; "top 5 by stock" → sort + limit.
+ */
+export function repairPhrasing(steps: Step[]): Repaired | null {
+  const notes: string[] = [];
+  const work: Step[] = [];
+  for (const s of steps) {
+    const op = s.config.operation ?? '';
+    const parsed = s.type === 'TRANSFORM' ? parseTransform(op) : null;
+    const misread = parsed?.kind === 'unknown' || (parsed?.kind === 'select' && /^distinct\b/i.test(parsed.names[0] ?? ''));
+    const parts = misread ? rephrase(op) : null;
+    if (!parts) { work.push(s); continue; }
+    work.push({ ...s, config: { ...s.config, operation: parts[0] } });
+    for (const p of parts.slice(1)) work.push(mkStep('TRANSFORM', { operation: p }, 'Transform data'));
+    notes.push(`Rewrote “${op.trim()}” as ${parts.map(p => `“${p}”`).join(' then ')}, which the engine reads.`);
+  }
+  return notes.length ? { steps: work, notes } : null;
+}
+
 export function repairByRules(request: string, steps: Step[], findings: Finding[], input: { columns: string[] } | undefined, datasets: DatasetOutline[] = []): Repaired | null {
   if (!findings.length || !input) return null;
   let work = steps.map(s => ({ ...s, config: { ...s.config } }));
@@ -276,6 +342,22 @@ export function repairByRules(request: string, steps: Step[], findings: Finding[
   }
   for (const f of findings.filter(x => x.kind === 'wrong_column' && x.column && x.value && x.other)) {
     editFilter(f.stepId, c => withColumnSwapped(c, f.column!, f.value!, f.other!), `Compared “${f.value}” with ${f.other} instead of ${f.column}, because that is the column that holds it.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'yes_no_value' && x.column && x.value && x.other)) {
+    editFilter(f.stepId, c => withValueReplaced(c, f.column!, f.value!, f.other!), `Compared ${f.column} with the word the column uses instead of “${f.value}”: it holds its answers as words.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'extra_columns' && x.stepId)) {
+    const step = work.find(s => s.id === f.stepId);
+    if (!step) continue;
+    work = work.filter(s => s.id !== f.stepId);
+    notes.push(`Removed “${step.config.operation}”: your request does not ask for particular columns, so all of them are kept.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'wrong_sort' && x.stepId && x.other)) {
+    const step = work.find(s => s.id === f.stepId);
+    if (!step) continue;
+    const desc = f.desc ?? /\b(desc|descending)\s*$/i.test(step.config.operation ?? '');
+    step.config.operation = `sort by ${f.other}${desc ? ' desc' : ''}`;
+    notes.push(`Sorted by ${f.other} instead of ${f.column}, because your request ranks by ${f.other}.`);
   }
   for (const f of findings.filter(x => x.kind === 'invented_value' && x.column && x.value && !x.inRequest)) {
     editFilter(f.stepId, c => withoutComparison(c, f.column!, f.value!), `Removed ${f.column} compared with “${f.value}”: your request never mentions it.`);

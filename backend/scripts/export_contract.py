@@ -22,7 +22,7 @@ from app import config, db  # noqa: E402
 
 config.DB_PATH = str(Path(tempfile.mkdtemp()) / "contract.db")   # never touch the user's database
 
-from app.llm import EXAMPLE_ANSWER, EXAMPLE_REQUEST, build_flow, normalize_config, refine_messages, repair_message, revise_messages, system_prompt  # noqa: E402
+from app.llm import EXAMPLE_ANSWER, EXAMPLE_REQUEST, build_flow, build_messages, normalize_config, refine_messages, repair_message, revise_messages  # noqa: E402
 from app.node_kinds import NODE_KINDS, catalogue_text  # noqa: E402
 from app.retrieval import retrieve  # noqa: E402
 from app.schema import DraftWorkflow, ValidationIssue, draft_json_schema  # noqa: E402
@@ -79,12 +79,7 @@ prompt_cases = []
 for prompt in prompts:
     for label, datasets in dataset_variants.items():
         retrieved = retrieve(prompt, 2, "patterns")
-        messages = [
-            {"role": "system", "content": system_prompt(retrieved, datasets)},
-            {"role": "user", "content": EXAMPLE_REQUEST},
-            {"role": "assistant", "content": EXAMPLE_ANSWER},
-            {"role": "user", "content": prompt},
-        ]
+        messages = build_messages(prompt, retrieved, datasets)
         prompt_cases.append({"prompt": prompt, "datasets": datasets, "datasetsLabel": label,
                              "retrievedIds": [e.id for e in retrieved], "messages": messages})
 
