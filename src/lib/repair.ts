@@ -305,9 +305,16 @@ function rephrase(op: string): string[] | null {
  * "select distinct city" → select columns city + remove duplicates; "sum salary" → summarise: sum salary;
  * "count by city" → group by city: count; "order by price desc" → sort by price desc; "top 5 by stock" → sort + limit.
  */
-export function repairPhrasing(steps: Step[], datasets: DatasetOutline[] = []): Repaired | null {
+export function repairPhrasing(given: Step[], datasets: DatasetOutline[] = []): Repaired | null {
   const notes: string[] = [];
   const work: Step[] = [];
+  // READ_FILE of an uploaded table reads text, not rows: it is a READ_CSV of that dataset.
+  const steps = given.map(s => {
+    const table = s.type === 'READ_FILE' ? datasets.find(d => sameTable(d.name, s.config.file ?? '')) : undefined;
+    if (!table) return s;
+    notes.push(`Read “${table.name}” as a table (Read CSV), because it is one of your uploaded datasets.`);
+    return { ...s, type: 'READ_CSV', name: 'Read CSV', config: { file: table.name, delimiter: ',' } };
+  });
   const isSource = (s: Step) => s.type === 'READ_CSV' || s.type === 'READ_FILE' || s.type === 'INPUT';
   const firstRead = steps.find(s => s.type === 'READ_CSV');
   const current = firstRead ? datasets.find(d => sameTable(d.name, firstRead.config.file ?? '')) : undefined;
@@ -374,6 +381,17 @@ export function repairPhrasing(steps: Step[], datasets: DatasetOutline[] = []): 
     }
     const op = s.config.operation ?? '';
     const parsed = s.type === 'TRANSFORM' ? parseTransform(op) : null;
+    // `select columns asset, distinct` or `select columns region, remove_duplicates`: how a model held to the strict schema
+    // (strictSchema.ts) writes "select distinct asset". The extra word is not a column but a request for each value once.
+    const once = parsed?.kind === 'select' ? parsed.names.filter(n => /^(distinct|unique|dedupe|deduplicate|remove[ _]duplicates?|no[ _]duplicates)$/i.test(n.trim())) : [];
+    if (parsed?.kind === 'select' && once.length && parsed.names.length > once.length) {
+      const keep = parsed.names.filter(n => !once.includes(n)).map(n => n.trim());
+      const parts = [`select columns ${keep.join(', ')}`, 'remove duplicates'];
+      work.push({ ...s, config: { ...s.config, operation: parts[0] } });
+      work.push(mkStep('TRANSFORM', { operation: parts[1] }, 'Transform data'));
+      notes.push(`Rewrote “${op.trim()}” as “${parts[0]}” then “${parts[1]}”: “${once[0]}” is not a column but asks for each value once.`);
+      continue;
+    }
     const misread = parsed?.kind === 'unknown' || (parsed?.kind === 'select' && /^distinct\b/i.test(parsed.names[0] ?? ''));
     // Several operations in one step, as in `sort by price asc | limit 3` or `sort by years desc ; limit 4` (which would read
     // as a sort on a column called "price asc | limit 3"): one step each, when every piece is an operation the engine reads.

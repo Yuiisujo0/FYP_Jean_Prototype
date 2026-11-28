@@ -114,8 +114,10 @@ export async function checkByRunning(initial: Step[], deps: AgentDeps, maxRevisi
       record({ signals, sent: obs.text, outcome: 'unchanged', detail: `Ran it on your data: ${describeSignals(signals)} The AI kept the workflow as it was.` });
       return { steps, rounds, status: 'open' };
     }
-    record({ signals, sent: obs.text, outcome: 'revised', detail: `Ran it on your data: ${describeSignals(signals)} Revised: ${describeChanges(next)}` });
-    steps = next.steps;
+    // The revision can bring the same slips as a first draft (a second input step, select distinct): rewrite them too.
+    const tidied = deps.rules !== false ? repairPhrasing(next.steps, deps.datasets) : null;
+    record({ signals, sent: obs.text, outcome: 'revised', detail: `Ran it on your data: ${describeSignals(signals)} Revised: ${describeChanges(next)}${tidied ? ` Then, before running it: ${tidied.notes.join(' ')}` : ''}` });
+    steps = tidied ? tidied.steps : next.steps;
   }
 }
 

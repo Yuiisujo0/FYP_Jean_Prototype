@@ -154,6 +154,18 @@ test('"the 2 highest" with the limit before the sort: the sort goes first', asyn
   assert.ok(!kinds('The first 2 rows, sorted by salary', plan(read('employees'), t('limit 2'), t('sort by salary desc'), OUT), employees).includes('limit_before_sort'));
 });
 
+test('"select columns asset, distinct" (how a model held to the strict schema writes select distinct) keeps each value once', async () => {
+  for (const op of ['select columns city, distinct', 'select columns city, remove_duplicates']) {
+    const r = await withRules('Which cities do staff live in? Each once', plan(read('employees'), t(op), OUT));
+    assert.deepEqual(r.out.rows, [{ city: 'Miri' }, { city: 'Sibu' }], op);
+  }
+});
+
+test('READ_FILE of an uploaded dataset reads it as a table', async () => {
+  const r = await withRules('Staff in Sibu', plan(['READ_FILE', { file: 'employees' }], ['FILTER', { condition: 'city == Sibu' }], OUT));
+  assert.deepEqual(r.out.rows.map(x => x.emp_id), ['E2']);
+});
+
 test('the strict schema holds TRANSFORM to the engine operations and the uploaded names', async () => {
   const { transformPattern, strictSchema } = await import('../src/pipeline/strictSchema.ts');
   const re = new RegExp(transformPattern([{ name: 'stock', columns: ['item', 'Qty On Hand', 'stock'] }]));
