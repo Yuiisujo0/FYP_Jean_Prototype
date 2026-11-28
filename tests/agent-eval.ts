@@ -23,6 +23,7 @@ import { orderSteps } from '../src/lib/flowGraph.ts';
 import type { AiLike } from '../src/pipeline/ai.ts';
 import { generateWorkflow } from '../src/pipeline/generate.ts';
 import { reviseWorkflow } from '../src/pipeline/refine.ts';
+import { withStrictSchema } from '../src/pipeline/strictSchema.ts';
 import type { AgentRound, Step } from '../src/types.ts';
 
 /* ---------------- arguments ---------------- */
@@ -38,6 +39,8 @@ const limit = Number(arg('limit', '0'));
 const samples = Number(arg('samples', '1'));
 const SAMPLE_TEMPERATURES = [0.1, 0.5, 0.8, 0.3, 0.65];
 const final = process.argv.includes('--final');
+// Ollama gets the tighter schema, as in the app (src/pipeline/strictSchema.ts); --loose sends the plain one.
+const strict = !process.argv.includes('--loose');
 if (splits.some(s => s.startsWith('holdout')) && !final) {
   throw new Error('Holdout splits are for the final, single run of a frozen configuration. Add --final if that is what this is.');
 }
@@ -116,7 +119,7 @@ function cloudflare(): AiLike {
     },
   };
 }
-const ai = provider === 'cloudflare' ? cloudflare() : ollama();
+const ai = provider === 'cloudflare' ? cloudflare() : strict ? withStrictSchema(ollama(), datasets) : ollama();
 const options = { ai, models: [model], datasets, maxRepairs: 2 };
 
 /* ---------------- measuring ---------------- */

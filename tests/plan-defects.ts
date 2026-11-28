@@ -105,7 +105,7 @@ async function result(steps: Step[]): Promise<{ ok: true; r: Awaited<ReturnType<
 interface Row { pairs: number; detected: number; named: number; fixed: number; missed: string[] }
 const tally = new Map<string, Row>();
 for (const t of data.tasks) {
-  if (!t.verified || (!all && (t.split === 'holdout2' || t.split === 'holdout3' || t.split === 'holdout4'))) continue;
+  if (!t.verified || (!all && (t.split === 'holdout2' || t.split === 'holdout3' || t.split === 'holdout4' || t.split === 'holdout5'))) continue;
   const ref = await result(asSteps(t.steps, t.id));
   if (!ref.ok) continue;
   const want = fingerprint(ref.r);

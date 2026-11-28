@@ -8,6 +8,7 @@ import { GenerationFailed, ProviderUnavailable, type AiLike } from '../pipeline/
 import { generateWorkflow } from '../pipeline/generate';
 import { openAiCompatible } from '../pipeline/openaiAi';
 import { refineWorkflow, reviseWorkflow } from '../pipeline/refine';
+import { withStrictSchema } from '../pipeline/strictSchema';
 import { ollamaApiBase, ollamaHelp, providerProblem, readProvider, type ProviderConfig } from './provider';
 
 export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
@@ -56,17 +57,18 @@ const json = (method: string, body: unknown, signal?: AbortSignal): RequestInit 
 });
 
 /** For the user's own model (Ollama or an API key) the pipeline runs here in the browser; only the model call leaves. */
-function browserRun(config: ProviderConfig, signal?: AbortSignal): { ai: AiLike; models: string[] } {
+function browserRun(config: ProviderConfig, signal?: AbortSignal, datasets: DatasetBrief[] = []): { ai: AiLike; models: string[] } {
   const problem = providerProblem(config);
   if (problem) throw new Error(problem);
-  if (config.kind === 'ollama') return { ai: openAiCompatible({ baseUrl: ollamaApiBase(config.ollamaUrl), signal }), models: [config.ollamaModel.trim()] };
+  // Ollama enforces patterns in the schema, so its TRANSFORM steps are held to the engine's operations and the user's names.
+  if (config.kind === 'ollama') return { ai: withStrictSchema(openAiCompatible({ baseUrl: ollamaApiBase(config.ollamaUrl), signal }), datasets), models: [config.ollamaModel.trim()] };
   return { ai: openAiCompatible({ baseUrl: config.customUrl, apiKey: config.customKey.trim(), signal }), models: [config.customModel.trim()] };
 }
 
 /** Runs the pipeline in the browser and turns the failures into messages a person can act on. */
-async function viaBrowser<T>(config: ProviderConfig, signal: AbortSignal | undefined, run: (r: { ai: AiLike; models: string[] }) => Promise<T>): Promise<T> {
+async function viaBrowser<T>(config: ProviderConfig, signal: AbortSignal | undefined, run: (r: { ai: AiLike; models: string[] }) => Promise<T>, datasets: DatasetBrief[] = []): Promise<T> {
   try {
-    return await run(browserRun(config, signal));
+    return await run(browserRun(config, signal, datasets));
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     if (e instanceof ProviderUnavailable) {
@@ -91,14 +93,14 @@ async function viaBrowser<T>(config: ProviderConfig, signal: AbortSignal | undef
 export function generateFlow(prompt: string, signal?: AbortSignal, datasets?: DatasetBrief[], model?: string): Promise<GenerateResult> {
   const config = readProvider();
   if (config.kind === 'service') return request<GenerateResult>('/api/generate', json('POST', { prompt, datasets }, signal));
-  return viaBrowser(config, signal, o => generateWorkflow(prompt, { ...o, models: model ? [model] : o.models, datasets }));
+  return viaBrowser(config, signal, o => generateWorkflow(prompt, { ...o, models: model ? [model] : o.models, datasets }), datasets);
 }
 
 /** Changes an existing workflow as the instruction says. Sends the steps and the instruction, never any data. */
 export function refineFlow(steps: { type: string; config: Record<string, string> }[], instruction: string, signal?: AbortSignal, datasets?: DatasetBrief[]): Promise<RefineResult> {
   const config = readProvider();
   if (config.kind === 'service') return request<RefineResult>('/api/refine', json('POST', { steps, instruction, datasets }, signal));
-  return viaBrowser(config, signal, o => refineWorkflow(steps, instruction, { ...o, datasets }));
+  return viaBrowser(config, signal, o => refineWorkflow(steps, instruction, { ...o, datasets }), datasets);
 }
 
 /** The agent's revise step: sends the request, the steps and a run report (counts and column names, never data values). */
@@ -106,5 +108,5 @@ export function reviseFlow(task: string, steps: { type: string; config: Record<s
   const config = readProvider();
   const trimmed = observation.slice(0, 2000);
   if (config.kind === 'service') return request<RefineResult>('/api/revise', json('POST', { request: task, steps, observation: trimmed, datasets }, signal));
-  return viaBrowser(config, signal, o => reviseWorkflow(task, steps, trimmed, { ...o, datasets }));
+  return viaBrowser(config, signal, o => reviseWorkflow(task, steps, trimmed, { ...o, datasets }), datasets);
 }

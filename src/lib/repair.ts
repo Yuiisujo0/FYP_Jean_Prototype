@@ -140,6 +140,26 @@ function withComparisonNegated(condition: string, column: string, value: string)
   return null;
 }
 
+/** The opposite: != becomes ==, not in (...) becomes in (...). */
+function withComparisonAffirmed(condition: string, column: string, value: string): string | null {
+  let tokens: string[];
+  try { tokens = tokenize(condition); } catch { return null; }
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (squash(tokens[i]) !== squash(column)) continue;
+    if (tokens[i + 1] === '!=') {
+      const v = valueAt(tokens, i + 2);
+      if (v && v.text.toLowerCase() === value.toLowerCase()) { const next = [...tokens]; next[i + 1] = '=='; return tidy(next); }
+    }
+    if (tokens[i + 1].toLowerCase() === 'not' && tokens[i + 2]?.toLowerCase() === 'in' && tokens[i + 3] === '(') {
+      const close = tokens.indexOf(')', i + 3);
+      if (close > 0 && tokens.slice(i + 4, close).some(t => unquote(t).toLowerCase() === value.toLowerCase())) {
+        const next = [...tokens]; next.splice(i + 1, 2, 'in'); return tidy(next);
+      }
+    }
+  }
+  return null;
+}
+
 /** Splits at the top-level and / or. `x between 1 and 5` keeps its own `and`. */
 function splitTerms(tokens: string[]): { terms: string[][]; conns: string[] } {
   const terms: string[][] = [];
@@ -285,20 +305,90 @@ function rephrase(op: string): string[] | null {
  * "select distinct city" → select columns city + remove duplicates; "sum salary" → summarise: sum salary;
  * "count by city" → group by city: count; "order by price desc" → sort by price desc; "top 5 by stock" → sort + limit.
  */
-export function repairPhrasing(steps: Step[]): Repaired | null {
+export function repairPhrasing(steps: Step[], datasets: DatasetOutline[] = []): Repaired | null {
   const notes: string[] = [];
   const work: Step[] = [];
-  for (const s of steps) {
+  const isSource = (s: Step) => s.type === 'READ_CSV' || s.type === 'READ_FILE' || s.type === 'INPUT';
+  const firstRead = steps.find(s => s.type === 'READ_CSV');
+  const current = firstRead ? datasets.find(d => sameTable(d.name, firstRead.config.file ?? '')) : undefined;
+  for (const [k, s] of steps.entries()) {
+    // A second data source in the middle of a linear workflow. The same table again adds nothing; another table the
+    // request needs beside this one is a join (on the one column both have); anything else is left for the run to show.
+    if (k > 0 && isSource(s) && isSource(steps[0])) {
+      const file = s.config.file ?? s.config.source ?? '';
+      const first = steps[0].config.file ?? steps[0].config.source ?? '';
+      if (sameTable(first.replace(/\.[a-z0-9]+$/i, ''), file) || s.type === 'INPUT') {
+        notes.push(`Removed the second “${s.type === 'INPUT' ? 'input' : `read ${file}`}” step: the workflow already reads its data in the first step.`);
+        continue;
+      }
+      // A later read replaces the earlier one when it runs, so "read A, read B, join A" already works: leave plans with a join alone.
+      const joins = steps.some(t => t.type === 'TRANSFORM' && /^\s*join\b/i.test(t.config.operation ?? ''));
+      const other = s.type === 'READ_CSV' && !joins ? datasets.find(d => sameTable(d.name, file)) : undefined;
+      const shared = current && other ? current.columns.filter(c => other.columns.some(o => squash(o) === squash(c))) : [];
+      // Only when a later step uses a column only the first table has: otherwise the second read simply replaces the first.
+      const later = steps.slice(k + 1).flatMap(t => Object.values(t.config)).join(' ');
+      const needsFirst = !!current && !!other && current.columns.some(c => !other.columns.some(o => squash(o) === squash(c)) && words(later).includes(words(c)));
+      if (other && current && shared.length === 1 && needsFirst) {
+        // A lookup table (courses, suppliers) is keyed by its first column; the other table is the one each row belongs
+        // to, so it is read and the lookup is joined to it. With no clear lookup, the order is left as the model wrote it.
+        const keyed = (d: DatasetOutline) => squash(d.columns[0] ?? '') === squash(shared[0]);
+        if (keyed(current) === keyed(other)) { work.push(s); continue; }
+        const [base, lookup] = keyed(current) ? [other, current] : [current, other];
+        const op = `join ${lookup.name} on ${shared[0]}`;
+        const firstAt = work.findIndex(w => w.type === 'READ_CSV');
+        if (firstAt >= 0) work[firstAt] = { ...work[firstAt], config: { ...work[firstAt].config, file: base.name } };
+        work.push({ ...s, type: 'TRANSFORM', name: 'Transform data', config: { operation: op } });
+        notes.push(`Read “${base.name}” and turned the second read step into “${op}”: a workflow reads one table, and brings another in beside it with a join.`);
+        continue;
+      }
+    }
+    // `read suppliers, join inventory on supplier`: the lookup table (keyed by the join column, its first column) was read
+    // and the table the rows belong to joined to it, so each supplier gets one item. Read the other table, join the lookup.
+    const j = s.type === 'TRANSFORM' ? /^\s*join\s+(.+?)\s+on\s+([^=]+?)\s*$/i.exec(s.config.operation ?? '') : null;
+    const joinedTable = j ? datasets.find(d => sameTable(d.name, j[1])) : undefined;
+    const readAt = work.findIndex(w => w.type === 'READ_CSV');
+    if (j && joinedTable && current && readAt >= 0 && steps.filter(t => t.type === 'READ_CSV').length === 1
+      && squash(current.columns[0] ?? '') === squash(j[2]) && squash(joinedTable.columns[0] ?? '') !== squash(j[2])
+      && joinedTable.columns.some(c => squash(c) === squash(j[2]))) {
+      work[readAt] = { ...work[readAt], config: { ...work[readAt].config, file: joinedTable.name } };
+      const op = `join ${current.name} on ${j[2].trim()}`;
+      work.push({ ...s, config: { ...s.config, operation: op } });
+      notes.push(`Read “${joinedTable.name}” and joined “${current.name}” to it: ${current.name} is a lookup table with one row per ${j[2].trim()}.`);
+      continue;
+    }
+    // A column compared with itself (`trainee_id == trainee_id`) keeps every row: it is a join written as a filter.
+    if (s.type === 'FILTER' && /^\s*([\w.]+)\s*={1,2}\s*\1\s*$/.test(s.config.condition ?? '')) {
+      notes.push(`Removed the filter “${s.config.condition}”: it compares a column with itself, so it keeps every row.`);
+      continue;
+    }
+    // SQL inside a filter: `price >= (SELECT MAX(price) FROM t) LIMIT 3` means the rows with the highest price.
+    const sql = s.type === 'FILTER' ? /\(\s*select\s+(max|min)\s*\(\s*([^)\s]+)\s*\)/i.exec(s.config.condition ?? '') : null;
+    if (sql) {
+      const desc = /^max$/i.test(sql[1]);
+      const n = /\blimit\s+(\d+)/i.exec(s.config.condition ?? '')?.[1];
+      const parts = [`sort by ${sql[2]}${desc ? ' desc' : ''}`, ...(n ? [`limit ${n}`] : [])];
+      work.push({ ...s, type: 'TRANSFORM', name: 'Transform data', config: { operation: parts[0] } });
+      for (const p of parts.slice(1)) work.push(mkStep('TRANSFORM', { operation: p }, 'Transform data'));
+      notes.push(`Rewrote the SQL filter “${(s.config.condition ?? '').trim()}” as ${parts.map(p => `“${p}”`).join(' then ')}: filters are not SQL, and this asks for the ${desc ? 'highest' : 'lowest'} ${sql[2]}.`);
+      continue;
+    }
     const op = s.config.operation ?? '';
     const parsed = s.type === 'TRANSFORM' ? parseTransform(op) : null;
     const misread = parsed?.kind === 'unknown' || (parsed?.kind === 'select' && /^distinct\b/i.test(parsed.names[0] ?? ''));
-    const parts = misread ? rephrase(op) : null;
+    // Several operations in one step, as in `sort by price asc | limit 3` or `sort by years desc ; limit 4` (which would read
+    // as a sort on a column called "price asc | limit 3"): one step each, when every piece is an operation the engine reads.
+    const pieces = s.type === 'TRANSFORM' && /[|;]/.test(op) ? op.split(/\s*[|;]\s*/).filter(p => p.trim()) : [];
+    const split = pieces.length > 1 ? pieces.flatMap(p => (parseTransform(p).kind === 'unknown' ? rephrase(p) ?? [''] : [p.trim()])) : null;
+    const parts = split && split.every(p => p && parseTransform(p).kind !== 'unknown') ? split : misread ? rephrase(op) : null;
     if (!parts) { work.push(s); continue; }
     work.push({ ...s, config: { ...s.config, operation: parts[0] } });
     for (const p of parts.slice(1)) work.push(mkStep('TRANSFORM', { operation: p }, 'Transform data'));
     notes.push(`Rewrote “${op.trim()}” as ${parts.map(p => `“${p}”`).join(' then ')}, which the engine reads.`);
   }
-  return notes.length ? { steps: work, notes } : null;
+  // The same limit twice in a row (the SQL rewrite above can add one the model had already written).
+  const tidy = work.filter((s, k) => !(k > 0 && s.type === 'TRANSFORM' && work[k - 1].type === 'TRANSFORM' && /^\s*limit\s+\d+\s*$/i.test(s.config.operation ?? '')
+    && (s.config.operation ?? '').trim().toLowerCase() === (work[k - 1].config.operation ?? '').trim().toLowerCase()));
+  return notes.length ? { steps: tidy, notes } : null;
 }
 
 export function repairByRules(request: string, steps: Step[], findings: Finding[], input: { columns: string[] } | undefined, datasets: DatasetOutline[] = []): Repaired | null {
@@ -340,6 +430,9 @@ export function repairByRules(request: string, steps: Step[], findings: Finding[
     negated.add(`${f.stepId}|${f.column}`);
     editFilter(f.stepId, c => withComparisonNegated(c, f.column!, f.value!), `Changed the filter to leave out ${f.column} “${f.value}”, because your request says not “${f.value}”.`);
   }
+  for (const f of findings.filter(x => x.kind === 'added_not' && x.column && x.value)) {
+    editFilter(f.stepId, c => withComparisonAffirmed(c, f.column!, f.value!), `Changed the filter to keep ${f.column} “${f.value}”: your request asks for “${f.value}” and says nothing about leaving it out.`);
+  }
   for (const f of findings.filter(x => x.kind === 'wrong_column' && x.column && x.value && x.other)) {
     editFilter(f.stepId, c => withColumnSwapped(c, f.column!, f.value!, f.other!), `Compared “${f.value}” with ${f.other} instead of ${f.column}, because that is the column that holds it.`);
   }
@@ -358,6 +451,74 @@ export function repairByRules(request: string, steps: Step[], findings: Finding[
     const desc = f.desc ?? /\b(desc|descending)\s*$/i.test(step.config.operation ?? '');
     step.config.operation = `sort by ${f.other}${desc ? ' desc' : ''}`;
     notes.push(`Sorted by ${f.other} instead of ${f.column}, because your request ranks by ${f.other}.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'extra_count' && x.stepId)) {
+    const step = work.find(s => s.id === f.stepId);
+    const m = step ? /^(\s*(?:group(?:ed)?\s+by\s+[^:]+:|summari[sz]e\s*:?|aggregate\s*:?)\s*)(.+)$/i.exec(step.config.operation ?? '') : null;
+    if (!step || !m) continue;
+    const rest = m[2].split(',').map(a => a.trim()).filter(a => a && !/^count$/i.test(a));
+    const before = step.config.operation ?? '';
+    step.config.operation = `${m[1].trimEnd()} ${rest.join(', ')}`;
+    notes.push(`Took the count out of “${before}”: your request does not ask how many.`);
+    // A later sort by the count it no longer has sorts by what is left.
+    const parsed = parseTransform(step.config.operation);
+    const first = parsed.kind === 'group' ? parsed.aggregates[0] : undefined;
+    const name = first && first.fn !== 'count' ? `${first.fn}_${first.column}` : null;
+    for (const s of work.slice(work.indexOf(step) + 1)) {
+      const sort = s.type === 'TRANSFORM' ? /^\s*sort(?:\s+by)?\s+count\b(.*)$/i.exec(s.config.operation ?? '') : null;
+      if (sort && name) { s.config.operation = `sort by ${name}${sort[1]}`; notes.push(`Sorted by ${name} instead of the count.`); }
+    }
+  }
+  for (const f of findings.filter(x => x.kind === 'wrong_aggregate' && x.stepId && x.columns?.length === 2)) {
+    const step = work.find(s => s.id === f.stepId);
+    if (!step) continue;
+    const [wrong, right] = f.columns!;
+    const words = wrong === 'sum' ? '(?:sum|total)' : '(?:average|avg|mean)';
+    const before = step.config.operation ?? '';
+    step.config.operation = before.replace(new RegExp(`(^|[:,]\\s*)${words}(\\s)`, 'gi'), `$1${right}$2`);
+    if (step.config.operation === before) continue;
+    notes.push(`Changed “${before}” to “${step.config.operation}”: your request asks for the ${right === 'sum' ? 'total' : 'average'}.`);
+    // A later sort by the old name sorts by the new one.
+    for (const s of work.slice(work.indexOf(step) + 1)) {
+      if (s.type !== 'TRANSFORM') continue;
+      const op = s.config.operation ?? '';
+      const next = op.replace(new RegExp(`^(\\s*sort(?:\\s+by)?\\s+)${wrong}_`, 'i'), `$1${right}_`);
+      if (next !== op) s.config.operation = next;
+    }
+  }
+  for (const f of findings.filter(x => x.kind === 'missing_select' && x.columns?.length)) {
+    const op = `select columns ${f.columns!.join(', ')}`;
+    const step = f.stepId ? work.find(s => s.id === f.stepId) : undefined;
+    if (step) {
+      notes.push(`Changed “${step.config.operation}” to “${op}”: those are the columns your request asks for.`);
+      step.config.operation = op;
+      continue;
+    }
+    const end = work.findIndex(s => s.type === 'DATABASE' || s.type === 'OUTPUT');
+    work.splice(end >= 0 ? end : work.length, 0, mkStep('TRANSFORM', { operation: op }, 'Transform data'));
+    notes.push(`Added “${op}”: your request asks for just those columns.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'missing_drop' && x.columns?.length)) {
+    const select = f.stepId ? work.find(s => s.id === f.stepId) : undefined;
+    if (select) { work = work.filter(s => s.id !== select.id); notes.push(`Removed “${select.config.operation}”.`); }
+    const op = `drop columns ${f.columns!.join(', ')}`;
+    const end = work.findIndex(s => s.type === 'DATABASE' || s.type === 'OUTPUT');
+    work.splice(end >= 0 ? end : work.length, 0, mkStep('TRANSFORM', { operation: op }, 'Transform data'));
+    notes.push(`Added “${op}”: your request asks to leave ${f.columns!.length > 1 ? 'those columns' : 'that column'} out.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'limit_before_sort' && x.stepId)) {
+    const limitAt = work.findIndex(s => s.id === f.stepId);
+    const sortAt = work.findIndex((s, k) => k > limitAt && s.type === 'TRANSFORM' && /^\s*sort\b/i.test(s.config.operation ?? ''));
+    if (limitAt < 0 || sortAt < 0) continue;
+    const [limitStep] = work.splice(limitAt, 1);
+    work.splice(sortAt, 0, limitStep);   // the sort moved up one place, so this puts the limit right after it
+    notes.push(`Moved “${limitStep.config.operation}” after “${work[sortAt - 1].config.operation}”: the rows are sorted first, so the limit keeps the ones your request ranks first.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'bare_column' && x.stepId)) {
+    const step = work.find(s => s.id === f.stepId);
+    if (!step) continue;
+    work = work.filter(s => s.id !== f.stepId);
+    notes.push(`Removed the filter “${step.config.condition}”: a column name alone does not say which rows to keep.`);
   }
   for (const f of findings.filter(x => x.kind === 'invented_value' && x.column && x.value && !x.inRequest)) {
     editFilter(f.stepId, c => withoutComparison(c, f.column!, f.value!), `Removed ${f.column} compared with “${f.value}”: your request never mentions it.`);

@@ -16,7 +16,14 @@
  *   lost_not        the request says "not" / "except" right before a value, but the filter keeps that value (== or in);
  *   yes_no_value    a yes/no column is compared with True / False / 1 / 0 (the model cannot see that it holds words);
  *   extra_columns   a step keeps only some columns, but the request never asks for particular columns;
- *   wrong_sort      the request ranks by a number column ("the largest fines") but the rows are sorted by a text column.
+ *   wrong_sort      the request ranks by a number column ("the largest fines") but the rows are sorted by a text column;
+ *   extra_count     a group or summarise adds a count the request never asks for ("total salary per department");
+ *   wrong_aggregate the request asks for the average but the step sums (or the other way round);
+ *   missing_select  the request asks for just some columns ("with just their name and department"), and no step picks them;
+ *   bare_column     a filter is only a column name ("city"), on a column that does not hold yes/no answers;
+ *   added_not       the filter leaves out a value the request asks for, and the request has no "not" / "except" at all;
+ *   missing_drop    the request says "without the X and Y columns", and no step drops them;
+ *   limit_before_sort  "the 5 highest" written as limit 5, then sort: the limit keeps the first rows in file order.
  *
  * Privacy: a finding quotes only words the user typed themselves, plus column names and the engine's own words. It never
  * contains a cell value the user did not already write in the request. Whether a word occurs in a column is stated
@@ -28,7 +35,7 @@ import type { Step } from '../types';
 import { conditionComparisons, mixesAndOr } from './engine.ts';
 
 export type GroundingKind = 'unused_value' | 'wrong_column' | 'invented_value' | 'no_sort' | 'mixed_logic' | 'wrong_dataset' | 'missing_join' | 'unused_number' | 'lost_not'
-  | 'yes_no_value' | 'extra_columns' | 'wrong_sort';
+  | 'yes_no_value' | 'extra_columns' | 'wrong_sort' | 'extra_count' | 'wrong_aggregate' | 'missing_select' | 'bare_column' | 'added_not' | 'missing_drop' | 'limit_before_sort';
 
 export interface Finding {
   kind: GroundingKind;
@@ -44,6 +51,8 @@ export interface Finding {
   other?: string;
   /** wrong_sort: the request asks for the highest (true) or the lowest (false); absent when it does not say. */
   desc?: boolean;
+  /** missing_select: the columns the request asks for, in its order. wrong_aggregate: [the one written, the one asked for]. */
+  columns?: string[];
   /** unused_value: the request says "not", "except", ... right before the value. */
   negated?: boolean;
   /** invented_value: the word does appear in the request, but is not a value of any column. */
@@ -185,6 +194,9 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
       if (inColumn && ['==', '=', 'in'].includes(c.op) && negatedBefore(asked, n)) {
         out.push({ kind: 'lost_not', stepId: c.stepId, column: c.column, value: c.literal, text: `Your request says not “${c.literal}”, but the filter keeps the rows where ${c.column} is “${c.literal}”.` });
       }
+      if (inColumn && ['!=', 'not in'].includes(c.op) && !NEGATION.test(asked) && !LEAVE_OUT.test(asked)) {
+        out.push({ kind: 'added_not', stepId: c.stepId, column: c.column, value: c.literal, text: `The filter leaves out the rows where ${c.column} is “${c.literal}”, but the request asks for “${c.literal}” and says nothing about leaving it out.` });
+      }
       if (inColumn) continue;
       const other = [...index.values].find(([col, vals]) => col !== c.column && vals.has(n))?.[0];
       if (other) out.push({ kind: 'wrong_column', stepId: c.stepId, column: c.column, value: c.literal, other, text: `The filter compares ${c.column} with “${c.literal}”, but “${c.literal}” is a value in the column ${other}, not in ${c.column}.` });
@@ -272,7 +284,121 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
       out.push({ kind: 'wrong_sort', stepId: s.id, column, other: named[0], desc, text: `Your request asks for the ${ranking[0]} by ${named[0]}, but the rows are sorted by ${column}, which holds text.` });
     }
   }
+
+  // 14. "The 5 highest scores" written as limit 5, then sort: the limit keeps the first 5 rows in file order.
+  if (ranking) {
+    const at = (re: RegExp) => steps.findIndex(s => s.type === 'TRANSFORM' && re.test(s.config.operation ?? ''));
+    const limitAt = at(/^\s*limit\s+\d+\s*$/i), sortAt = at(/^\s*sort\b/i);
+    if (limitAt >= 0 && sortAt > limitAt && !steps.slice(limitAt + 1, sortAt).some(s => s.type === 'TRANSFORM' && /^\s*(group|summari[sz]e|aggregate)\b/i.test(s.config.operation ?? ''))) {
+      out.push({ kind: 'limit_before_sort', stepId: steps[limitAt].id, text: `Your request says “${ranking[0]}”, but the rows are cut to the first ones in file order before they are sorted. Sort first, then limit.` });
+    }
+  }
+
+  // 9 and 10. A group or summarise step that counts when the request never asks how many ("total salary per department"
+  // became count, sum salary), or that sums when the request asks for the average (or the other way round).
+  const wantsAvg = AVERAGE_WORDS.test(request), wantsSum = SUM_WORDS.test(request);
+  for (const s of steps) {
+    const m = s.type === 'TRANSFORM' ? AGGREGATE_STEP.exec(s.config.operation ?? '') : null;
+    if (!m) continue;
+    const aggs = m[2].split(',').map(a => a.trim()).filter(Boolean);
+    if (aggs.length > 1 && aggs.some(a => /^count$/i.test(a)) && !COUNT_WORDS.test(request)) {
+      out.push({ kind: 'extra_count', stepId: s.id, text: `The step “${s.config.operation}” also counts the rows, but the request does not ask how many.` });
+    }
+    if (wantsAvg !== wantsSum) {
+      const [wrong, right] = wantsAvg ? ['sum', 'average'] : ['average', 'sum'];
+      const kind = (a: string) => (/^(sum|total)\s/i.test(a) ? 'sum' : /^(average|avg|mean)\s/i.test(a) ? 'average' : '');
+      if (aggs.some(a => kind(a) === wrong) && !aggs.some(a => kind(a) === right)) {
+        out.push({ kind: 'wrong_aggregate', stepId: s.id, columns: [wrong, right], text: `The request asks for the ${right === 'sum' ? 'total' : 'average'}, but the step “${s.config.operation}” works out the ${wrong === 'sum' ? 'total' : 'average'}.` });
+      }
+    }
+  }
+
+  // 11. "with just their name and department", "only the employee and the amount": the columns the request asks for. Said
+  // when no step picks columns, or when a plain select picks others. Only for a clause that is nothing but column names
+  // after "just" / "only", so "only the items that are out of stock" is not taken for a list of columns.
+  const asksFor = askedColumns(request, [...input.columns, ...datasets.filter(d => joined.has(d.name.toLowerCase())).flatMap(d => d.columns)], ownName);
+  if (asksFor.length && !steps.some(s => s.type === 'TRANSFORM' && /^\s*(group|summari[sz]e|aggregate|drop|remove|delete|dedupe|deduplicate|unique)\b/i.test(s.config.operation ?? ''))) {
+    const selects = steps.filter(s => s.type === 'TRANSFORM' && /^\s*(select|keep)\b/i.test(s.config.operation ?? ''));
+    const picked = selects.length === 1 ? (/^\s*(?:select|keep)\b\s*(?:columns?\b)?\s*:?\s*(.+)$/i.exec(selects[0].config.operation ?? '')?.[1] ?? '').split(',').map(c => norm(c)).filter(Boolean) : [];
+    const same = picked.length === asksFor.length && asksFor.every((c, k) => norm(c) === picked[k]);
+    if (selects.length <= 1 && !same) {
+      out.push({ kind: 'missing_select', stepId: selects[0]?.id, columns: asksFor, text: `The request asks for just ${asksFor.join(', ')}, but ${selects.length ? `the step “${selects[0].config.operation}” keeps other columns` : 'no step picks those columns'}.` });
+    }
+  }
+
+  // 13. "without the attendance and submitted columns", "remove the claim id column": those columns, and no step drops them.
+  const gone = droppedColumns(request, [...input.columns, ...datasets.filter(d => joined.has(d.name.toLowerCase())).flatMap(d => d.columns)]);
+  if (gone.length) {
+    const drops = steps.filter(s => s.type === 'TRANSFORM' && /^\s*(drop|remove|delete)\s+(?:the\s+)?columns?\b/i.test(s.config.operation ?? ''));
+    const dropped = new Set(drops.flatMap(s => (/columns?\s*:?\s*(.+)$/i.exec(s.config.operation ?? '')?.[1] ?? '').split(',').map(c => norm(c))));
+    if (!gone.every(c => dropped.has(norm(c)))) {
+      const select = steps.find(s => s.type === 'TRANSFORM' && /^\s*(select|keep)\b/i.test(s.config.operation ?? ''));
+      out.push({ kind: 'missing_drop', stepId: select?.id, columns: gone, text: `The request asks to leave out ${gone.join(', ')}, but no step drops ${gone.length > 1 ? 'those columns' : 'that column'}.` });
+    }
+  }
+
+  // 12. A filter that is only a column name ("city"): it means yes for a yes/no column (the engine reads it so), and
+  // nothing for any other column.
+  for (const f of filters) {
+    const m = /^\s*(?:not\s+)?["'`]?([^"'`\s()<>=!]+)["'`]?\s*$/i.exec(f.config.condition ?? '');
+    const column = m ? input.columns.find(c => norm(c) === norm(m[1])) : undefined;
+    if (column && !yesNoWords(index, column)) {
+      out.push({ kind: 'bare_column', stepId: f.id, column, text: `The filter “${f.config.condition}” is only a column name. ${column} does not hold yes/no answers, so it does not say which rows to keep.` });
+    }
+  }
   return out;
+}
+
+/** Other ways a request says to leave rows out ("leaving out the cancelled ones"): added_not stays quiet when any is there. */
+const LEAVE_OUT = /\b(leav(e|es|ing)|left|apart|aside|but|skip|skipping|ignor(e|es|ing)|remov(e|es|ed|ing)|drop|dropping|exclud(es|ed|ing)|non|other|others|isn|aren|don|doesn|didn|haven|hasn|wasn|weren|cannot|can t|won t)\b/;
+const COUNT_WORDS =/\b(how many|number of|numbers of|count|counts|counted|counting|headcount|tally|how often|frequency)\b/i;
+const AVERAGE_WORDS = /\b(average|averages|mean|avg)\b/i;
+const SUM_WORDS = /\b(total|totals|sum|altogether)\b/i;
+const AGGREGATE_STEP = /^\s*(group(?:ed)?\s+by\s+[^:]+:|summari[sz]e\s*:?|aggregate\s*:?)\s*(.+)$/i;
+const LIST_WORDS = new Set(['the', 'their', 'its', 'his', 'her', 'and', 'or', 'plus', 'also', 'column', 'columns', 'of', 'each']);
+
+/** The columns named in "without the X and Y columns" / "remove the X column", when the words between are only column names. */
+function droppedColumns(request: string, columns: string[]): string[] {
+  const m = /\b(?:without|except|excluding|minus|drop|remove|leave out|hide)\b(.+?)\bcolumns?\b/i.exec(request);
+  if (!m) return [];
+  // The word "column" says these are column names, so a word of the table's own name ("loan" in loan_id) counts too.
+  return namesOnly(norm(m[1]).split(' ').filter(Boolean), columns, new Set<string>());
+}
+
+/** The columns the words name, in order, when every word is a column word or a list word; otherwise none. */
+function namesOnly(words: string[], columns: string[], ownName: Set<string>): string[] {
+  const found: string[] = [];
+  for (const w of words) {
+    if (LIST_WORDS.has(w)) continue;
+    const hits = [...new Set(columns.filter(c => columnMentions([w], c, ownName).length || norm(c) === w))];
+    if (hits.length !== 1) {
+      // "claim id" names claim_id with two words: a word that is part of the column just found is fine.
+      if (found.length && norm(found[found.length - 1]).split(' ').includes(w)) continue;
+      return [];
+    }
+    if (!found.includes(hits[0])) found.push(hits[0]);
+  }
+  return found;
+}
+
+/** The columns named after "just" / "only" (or "showing just"), when that part of the request is nothing but column names. */
+function askedColumns(request: string, columns: string[], ownName: Set<string>): string[] {
+  for (const clause of request.split(/[.;:?!]/)) {
+    const m = /\b(?:just|only)\b(.*)$/i.exec(clause);
+    if (!m) continue;
+    const words = norm(m[1]).split(' ').filter(Boolean);
+    const found: string[] = [];
+    let ok = words.length > 0;
+    for (const w of words) {
+      if (LIST_WORDS.has(w)) continue;
+      const hits = columns.filter(c => columnMentions([w], c, ownName).length || norm(c) === w);
+      const unique = [...new Set(hits)];
+      if (unique.length !== 1) { ok = false; break; }
+      if (!found.includes(unique[0])) found.push(unique[0]);
+    }
+    if (ok && found.length) return found;
+  }
+  return [];
 }
 
 const HIGH = /\b(most|highest|top|best|largest|biggest|longest|greatest|dearest|newest)\b/i;

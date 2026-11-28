@@ -116,6 +116,9 @@ export function tokenize(text: string): string[] {
 }
 
 const WORD_OPS = new Set(['contains', 'in', 'between']);
+/** How yes/no columns write their answers. */
+export const YES_WORDS = new Set(['yes', 'true', 'y', 't', '1']);
+export const NO_WORDS = new Set(['no', 'false', 'n', 'f', '0']);
 const SYMBOL_OPS = new Set(['<', '<=', '>', '>=', '==', '=', '!=']);
 const isKeyword = (t: string, k: string) => t.toLowerCase() === k;
 
@@ -298,8 +301,25 @@ function parseCondition(text: string, columns: string[], collect?: Comparison[])
       if (tokens[i++] !== ')') throw new Error(`Missing a closing bracket in “${text}”.`);
       return inner;
     }
+    // `not <comparison>`, as in `not returned` or `not (region == South)`: the opposite of what follows.
+    if (tokens[i] !== undefined && isKeyword(tokens[i], 'not') && tokens[i + 1]?.toLowerCase() !== 'in') {
+      i++;
+      const inner = comparison();
+      return row => { const o = inner(row); return { keep: !o.keep, tri: o.tri === null ? null : !o.tri, undecided: o.undecided }; };
+    }
     const left = tokens[i] !== undefined && SYMBOL_OPS.has(tokens[i]) && lastLeft ? lastLeft : operand(true);
     lastLeft = left;
+    // A column on its own (`returned`, `paid and region == South`) asks whether its yes/no answer is yes. A cell that is not
+    // a yes/no word cannot answer that: the row is left out and reported as undecided.
+    if ('col' in left && (tokens[i] === undefined || tokens[i] === ')' || isKeyword(tokens[i], 'and') || isKeyword(tokens[i], 'or'))) {
+      const col = left.col;
+      return row => {
+        const v = (row[col] ?? '').trim().toLowerCase();
+        if (YES_WORDS.has(v)) return definite(true);
+        if (NO_WORDS.has(v)) return definite(false);
+        return { keep: false, tri: null, undecided: [{ column: col, value: row[col] ?? '' }] };
+      };
+    }
     let op = tokens[i++];
     let negate = false;
     if (op !== undefined && op.toLowerCase() === 'not' && tokens[i]?.toLowerCase() === 'in') { negate = true; op = tokens[i++]; }
@@ -664,7 +684,7 @@ async function transform({ table, ids }: Tracked, operation: string, ctx: RunCon
     default:
       return {
         table, ids,
-        message: `Skipped: ${op.why} Rows passed through unchanged. Try “select columns a, b”, “drop columns a”, “rename a to b”, “sort by a desc”, “limit 10”, “remove duplicates by a”, “group by a: count, average b” or “join other on a”.`,
+        message: `Skipped: ${op.why} Rows passed through unchanged. Try “select columns a, b”, “drop columns a”, “rename a to b”, “sort by a desc”, “limit 10”, “remove duplicates by a”, “group by a: sum b” or “join other on a”.`,
         skipped: op.why,
       };
   }

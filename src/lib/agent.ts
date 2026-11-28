@@ -60,7 +60,7 @@ export async function checkByRunning(initial: Step[], deps: AgentDeps, maxRevisi
 
   // Operations written in words the engine does not read but whose meaning is plain ("select distinct city") are
   // rewritten before the first run. A translation, not a guess, so it does not count as one of the revisions.
-  const phrased = deps.rules !== false ? repairPhrasing(steps) : null;
+  const phrased = deps.rules !== false ? repairPhrasing(steps, deps.datasets) : null;
   if (phrased) {
     record({ signals: ['skipped_step'], sent: '', outcome: 'repaired', detail: `Before running it: ${phrased.notes.join(' ')}` });
     steps = phrased.steps;
@@ -132,6 +132,13 @@ const SIGNAL_TEXT: Record<string, string> = {
   yes_no_value: 'a yes/no column is compared with true / false instead of the words it holds.',
   extra_columns: 'a step keeps only some columns, which the request does not ask for.',
   wrong_sort: 'the rows are sorted by a text column, not by the number the request ranks by.',
+  extra_count: 'a step counts the rows, which the request does not ask for.',
+  wrong_aggregate: 'a step works out a total where the request asks for an average, or the other way round.',
+  missing_select: 'the request asks for just some columns, and no step keeps only those.',
+  bare_column: 'a filter is only a column name, so it does not say which rows to keep.',
+  added_not: 'a filter leaves out a value the request asks for.',
+  missing_drop: 'the request asks to leave some columns out, and no step drops them.',
+  limit_before_sort: 'the rows are cut before they are sorted, so the limit keeps the wrong ones.',
   run_error: 'the run stopped with an error.',
   no_rows: 'the result was empty.',
   skipped_step: 'a step did not run.',

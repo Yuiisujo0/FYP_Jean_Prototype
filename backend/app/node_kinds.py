@@ -39,8 +39,10 @@ NODE_KINDS: list[NodeKind] = [
                   "Put brackets around an or: quantity >= 20 and (region == South or region == West). It is not SQL: no SELECT, no subqueries."),
     NodeKind("TRANSFORM", "Transform", "Reshape fields for the next step", "Transform data", "Reshape fields for the next step.",
              required=("operation",), default_config={"operation": "select columns"},
-             hint="operation is exactly one of: select columns a, b | drop columns a, b | rename a to b | sort by a | sort by a desc | limit N | remove duplicates | remove duplicates by a, b | "
-                  "group by a: count, average b, sum b, min b, max b | summarise: count, sum b | join other_dataset on a. "
+             hint="operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; "
+                  "group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a. "
+                  "After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for "
+                  "(the largest b per a is max b, the total is sum b, how many is count). "
                   "Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N."),
     NodeKind("DATABASE", "Database", "Save records to SQLite", "Save to database", "Store structured records.",
              required=("table",), default_config={"table": "records"}),
