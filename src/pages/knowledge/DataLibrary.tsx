@@ -88,7 +88,9 @@ export function DataLibrary({ uploadRef }: { uploadRef: React.RefObject<HTMLInpu
         const info = await inspectDataset(file);
 
         let decision: Decision | null = { mode: 'new', name: info.suggestedName };
-        if (forcedId || info.matches.length > 0) decision = await ask({ file, info, forcedId, index: i + 1, total: files.length });
+        // Asked when the file may update a dataset, or when the reader left something out (title lines, a total line, other
+        // sheets), so the person sees that before anything is saved.
+        if (forcedId || info.matches.length > 0 || info.notes.length > 0) decision = await ask({ file, info, forcedId, index: i + 1, total: files.length });
         if (!decision) { skipped++; continue; }
 
         last = await uploadDataset(file, decision);
@@ -337,6 +339,11 @@ function UploadDialog({ pending, datasets }: { pending: Pending; datasets: Datas
       </>}
     >
       <div className="updlg">
+        {info.notes.length > 0 && (
+          <ul className="updlg__notes" aria-label="How the file was read">
+            {info.notes.map(n => <li key={n}>{n}</li>)}
+          </ul>
+        )}
         {matches.map(m => (
           <div key={m.id} className="updlg__group">
             {radio(
@@ -354,7 +361,7 @@ function UploadDialog({ pending, datasets }: { pending: Pending; datasets: Datas
         ))}
         {!forcedId && (
           <div className="updlg__group">
-            {radio({ kind: 'new' }, 'Save as a new dataset', 'Keep the existing data as it is.')}
+            {radio({ kind: 'new' }, 'Save as a new dataset', matches.length ? 'Keep the existing data as it is.' : 'Give it a name you will recognise.')}
             {choice.kind === 'new' && (
               <input className="input" aria-label="New dataset name" value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && name.trim() && go()} />
             )}

@@ -43,3 +43,19 @@ test('the row limit is enforced', () => {
   const matrix = [['a'], ...Array.from({ length: 50_001 }, (_, i) => [String(i)])];
   assert.throws(() => tableFromMatrix(matrix), /Too many rows/);
 });
+
+test('a company report: the data sheet is chosen, title lines are skipped, the total line is left out, and each is said', () => {
+  const report = parseXlsx(new Uint8Array(readFileSync('backend/eval/fixtures/report.xlsx')));
+  assert.equal(report.sheet, 'Sales');
+  assert.deepEqual(report.notes, [
+    'Read the sheet “Sales”, the first one laid out as a table. Also in the file: “Read Me”.',
+    'Skipped 3 title lines above the table.',
+    'Left out the last line, “TOTAL”: it totals the rows above, so it would count as one more row.',
+  ]);
+  assert.ok(report.rows.some(r => r.Customer === 'Total Gym Supplies'), 'a name that starts with Total is a real row');
+  const plain = parseUpload('a.csv', { text: 'a,b\n1,2\n' });
+  assert.deepEqual(plain.notes, [], 'an ordinary file reads with nothing to say');
+  const csv = parseUpload('stock.csv', { text: 'Stock count\n\nitem,qty\npen,3\nGrand Total,3\n' });
+  assert.deepEqual(csv.rows, [{ item: 'pen', qty: '3' }]);
+  assert.equal(csv.notes.length, 2);
+});

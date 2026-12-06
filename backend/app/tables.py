@@ -34,28 +34,50 @@ def _cell(v: object) -> str:
     return str(v).strip()
 
 
-def table_from_matrix(matrix: list[list[str]]) -> tuple[list[str], list[Row]]:
-    """First non-empty row is the header. Blank rows are skipped. Trailing empty columns are dropped."""
-    it = iter(matrix)
-    header: list[str] | None = None
-    for r in it:
-        if any(c.strip() for c in r):
-            header = [c.strip() for c in r]
-            break
-    if header is None:
+_TOTAL_LINE = re.compile(r"(grand\s+)?(total|totals|jumlah)\s*:?", re.IGNORECASE)
+
+
+def _filled(r: list[str]) -> int:
+    return sum(1 for c in r if c.strip())
+
+
+def read_matrix(matrix: list[list[str]]) -> tuple[list[str], list[Row], list[str]]:
+    """Returns (columns, rows, notes). The header is the first non-empty row, except that title lines above it are skipped:
+    a line with one filled cell counts as a title when a line with two or more follows within the first 30 non-empty lines,
+    and that line is the header. Blank rows are skipped, trailing empty columns are dropped, and a last line that is only a
+    total ("TOTAL" in its first filled cell) is left out. Whatever is left out is said in notes. Same as src/lib/tables.ts."""
+    lines = [i for i, r in enumerate(matrix) if _filled(r)]
+    if not lines:
         raise ValueError("The file has no header row.")
+    wide = next((i for i in lines[:30] if _filled(matrix[i]) >= 2), None)
+    at = wide if wide is not None else lines[0]
+    notes: list[str] = []
+    titles = sum(1 for i in lines if i < at)
+    if titles:
+        notes.append(f"Skipped {'a title line' if titles == 1 else f'{titles} title lines'} above the table.")
+    header = [c.strip() for c in matrix[at]]
     while header and not header[-1]:
         header.pop()
     columns = [h or f"column_{i + 1}" for i, h in enumerate(header)]
     if len({c.lower() for c in columns}) != len(columns):
         raise ValueError("Column names must be unique.")
     rows: list[Row] = []
-    for r in it:
+    for r in matrix[at + 1:]:
         if not any(c.strip() for c in r):
             continue
         if len(rows) >= MAX_ROWS:
             raise ValueError(f"Too many rows (limit {MAX_ROWS}).")
         rows.append({col: (r[i].strip() if i < len(r) else "") for i, col in enumerate(columns)})
+    last = next((v for v in rows[-1].values() if v != ""), "") if len(rows) > 1 else ""
+    if _TOTAL_LINE.fullmatch(last):
+        rows.pop()
+        notes.append(f"Left out the last line, “{last}”: it totals the rows above, so it would count as one more row.")
+    return columns, rows, notes
+
+
+def table_from_matrix(matrix: list[list[str]]) -> tuple[list[str], list[Row]]:
+    """The header and rows only; see read_matrix."""
+    columns, rows, _ = read_matrix(matrix)
     return columns, rows
 
 
@@ -76,7 +98,10 @@ def parse_xlsx(data: bytes) -> tuple[list[str], list[Row], str]:
     except (zipfile.BadZipFile, KeyError, OSError) as e:
         raise ValueError("This is not a valid .xlsx file. Older .xls files are not supported; save it as .xlsx or CSV.") from e
     try:
+        # The first sheet laid out as a table (two or more columns and a row) is read: a workbook often has a cover or
+        # Read Me sheet of notes first. Same as src/lib/tables.ts.
         last_error = "The workbook has no data."
+        read: list[tuple[list[str], list[Row], str]] = []
         for ws in wb.worksheets:
             matrix = [[_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
             try:
@@ -84,8 +109,10 @@ def parse_xlsx(data: bytes) -> tuple[list[str], list[Row], str]:
             except ValueError as e:
                 last_error = f"Sheet “{ws.title}”: {e}"
                 continue
-            return columns, rows, ws.title
-        raise ValueError(last_error)
+            read.append((columns, rows, ws.title))
+        if not read:
+            raise ValueError(last_error)
+        return next((t for t in read if len(t[0]) >= 2 and len(t[1]) >= 1), read[0])
     finally:
         wb.close()
 

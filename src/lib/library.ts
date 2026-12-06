@@ -30,6 +30,8 @@ export interface UploadInfo {
   columns: string[];
   rowCount: number;
   sheet: string | null;
+  /** What the reader left out or chose, and why (title lines, a total line, which sheet). */
+  notes: string[];
   preview: Row[];
   matches: DatasetMatch[];
 }
@@ -81,7 +83,7 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
   async function inspect(file: ParsedFile): Promise<UploadInfo> {
     const suggestedName = stripExt(file.filename) || 'dataset';
     return {
-      suggestedName, columns: file.columns, rowCount: file.rows.length, sheet: file.sheet, preview: file.rows.slice(0, 5),
+      suggestedName, columns: file.columns, rowCount: file.rows.length, sheet: file.sheet, notes: file.notes ?? [], preview: file.rows.slice(0, 5),
       matches: await findMatches(suggestedName, file.filename, file.columns),
     };
   }

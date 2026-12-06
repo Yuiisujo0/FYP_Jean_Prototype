@@ -9,7 +9,7 @@ import { strFromU8, unzipSync } from 'fflate';
 
 export type Row = Record<string, string>;
 export interface Table { columns: string[]; rows: Row[] }
-export interface Parsed extends Table { sheet: string | null }
+export interface Parsed extends Table { sheet: string | null; notes: string[] }
 
 export const MAX_ROWS = 50_000;
 const MAX_UNZIPPED_BYTES = 100 * 1024 * 1024;   // a defence against zip bombs
@@ -20,10 +20,34 @@ export const stripExt = (name: string) => name.replace(/\.[A-Za-z0-9]{1,5}$/, ''
 
 /* ---------------- header and rows ---------------- */
 
-/** First non-empty row is the header. Blank rows are skipped. Trailing empty columns are dropped. */
+/** A table as read from a file, with what the reader left out and why, to show the person before it is saved. */
+export interface ReadTable extends Table { notes: string[] }
+
+const filled = (r: string[]) => r.reduce((n, c) => n + (c.trim() !== '' ? 1 : 0), 0);
+/** A last line that only totals the rows above ("TOTAL", "Grand total", "Jumlah"), not a row of its own. */
+const TOTAL_LINE = /^(grand\s+)?(total|totals|jumlah)\s*:?$/i;
+
+/** The header and rows only; see readMatrix. */
 export function tableFromMatrix(matrix: string[][]): Table {
-  let at = matrix.findIndex(r => r.some(c => c.trim() !== ''));
-  if (at < 0) throw new Error('The file has no header row.');
+  const { columns, rows } = readMatrix(matrix);
+  return { columns, rows };
+}
+
+/**
+ * The header is the first non-empty row, except that title lines above it are skipped: company reports often start with
+ * the company name, a title or "Prepared by ..." on lines of their own. A line with one filled cell counts as a title when
+ * a line with two or more follows within the first 30 non-empty lines; that line is the header. Blank rows are skipped,
+ * trailing empty columns are dropped, and a last line that is only a total ("TOTAL" in its first filled cell) is left out,
+ * because it would count as one more row. Whatever is left out is said in `notes`. backend/app/tables.py does the same.
+ */
+export function readMatrix(matrix: string[][]): ReadTable {
+  const lines = matrix.flatMap((r, i) => (filled(r) ? [i] : []));
+  if (!lines.length) throw new Error('The file has no header row.');
+  const wide = lines.slice(0, 30).find(i => filled(matrix[i]) >= 2);
+  let at = wide ?? lines[0];
+  const notes: string[] = [];
+  const titles = lines.filter(i => i < at).length;
+  if (titles) notes.push(`Skipped ${titles === 1 ? 'a title line' : `${titles} title lines`} above the table.`);
   const header = matrix[at].map(c => c.trim());
   while (header.length && !header[header.length - 1]) header.pop();
   const columns = header.map((h, i) => h || `column_${i + 1}`);
@@ -35,7 +59,12 @@ export function tableFromMatrix(matrix: string[][]): Table {
     if (rows.length >= MAX_ROWS) throw new Error(`Too many rows (limit ${MAX_ROWS}).`);
     rows.push(Object.fromEntries(columns.map((col, i) => [col, i < r.length ? r[i].trim() : ''])));
   }
-  return { columns, rows };
+  const last = rows.length > 1 ? Object.values(rows[rows.length - 1]).find(v => v !== '') ?? '' : '';
+  if (TOTAL_LINE.test(last)) {
+    rows.pop();
+    notes.push(`Left out the last line, “${last}”: it totals the rows above, so it would count as one more row.`);
+  }
+  return { columns, rows, notes };
 }
 
 /* ---------------- CSV ---------------- */
@@ -82,8 +111,11 @@ function readCsv(text: string, delimiter: string): string[][] {
 }
 
 export function parseCsv(text: string, delimiter = ','): Table {
-  return tableFromMatrix(readCsv(text.replace(/^﻿+/, ''), delimiter));
+  const { columns, rows } = readCsvTable(text, delimiter);
+  return { columns, rows };
 }
+
+const readCsvTable = (text: string, delimiter: string) => readMatrix(readCsv(text.replace(/^﻿+/, ''), delimiter));
 
 /* ---------------- Excel (.xlsx) ---------------- */
 
@@ -176,7 +208,10 @@ export function parseXlsx(bytes: Uint8Array): Parsed {
     return isDateFormat(id, customFormats.get(id));
   });
 
+  // The first sheet laid out as a table (two or more columns and a row) is read: a workbook often has a cover or Read Me
+  // sheet of notes first. The other sheets are named in the notes, so nobody wonders where they went.
   let lastError = 'The workbook has no data.';
+  const read: (ReadTable & { sheet: string })[] = [];
   for (const sheet of sheets) {
     const xml = files[sheet.path] ? strFromU8(files[sheet.path]) : '';
     const matrix: string[][] = [];
@@ -208,12 +243,16 @@ export function parseXlsx(bytes: Uint8Array): Parsed {
       matrix.push(cells);
     }
     try {
-      return { ...tableFromMatrix(matrix), sheet: sheet.name };
+      read.push({ ...readMatrix(matrix), sheet: sheet.name });
     } catch (e) {
       lastError = `Sheet “${sheet.name}”: ${e instanceof Error ? e.message : 'unreadable'}`;
     }
   }
-  throw new Error(lastError);
+  const chosen = read.find(t => t.columns.length >= 2 && t.rows.length >= 1) ?? read[0];
+  if (!chosen) throw new Error(lastError);
+  const others = read.filter(t => t !== chosen).map(t => `“${t.sheet}”`);
+  if (others.length) chosen.notes.unshift(`Read the sheet “${chosen.sheet}”${chosen !== read[0] ? ', the first one laid out as a table' : ''}. Also in the file: ${others.join(', ')}.`);
+  return chosen;
 }
 
 /** Reads an uploaded file by its extension. */
@@ -224,5 +263,5 @@ export function parseUpload(filename: string, content: { text?: string; bytes?: 
     return parseXlsx(content.bytes);
   }
   if (lower.endsWith('.xls')) throw new Error('Older .xls files are not supported. Save it as .xlsx or CSV.');
-  return { ...parseCsv(content.text ?? '', delimiter), sheet: null };
+  return { ...readCsvTable(content.text ?? '', delimiter), sheet: null };
 }

@@ -48,8 +48,26 @@ ws.cell(row=14, column=3, value="after a gap")
 ws.cell(row=14, column=4, value=3)
 wb.save(FIXTURES / "edge.xlsx")
 
+# ---- a company report: a Read Me sheet first, then the data under title lines, ending in a TOTAL line ----
+report = Workbook()
+readme = report.active
+readme.title = "Read Me"
+for line in ["Monthly report", None, "Updated by Finance.", "Do not share outside the company."]:
+    readme.append([line])
+sales = report.create_sheet("Sales")
+sales.append(["Contoh Trading Sdn Bhd"])
+sales.append(["Monthly Sales Report - October 2026"])
+sales.append(["Prepared by: Finance Unit"])
+sales.append([])
+sales.append(["Invoice No", "Customer", "Qty", "Amount (RM)"])
+sales.append(["INV-1", "Delta Engineering", 36, 480.02])
+sales.append(["INV-2", "Total Gym Supplies", 5, 17.87])          # "Total" inside a name is a real row
+sales.append(["INV-3", "Kafe Laksa Corner", 38, 4115.2])
+sales.append(["TOTAL", None, 79, 4613.09])                       # the total line is left out
+report.save(FIXTURES / "report.xlsx")
+
 xlsx_cases = []
-for path in sorted([*(PROJECT / "sample_data").glob("*.xlsx"), FIXTURES / "edge.xlsx"]):
+for path in sorted([*(PROJECT / "sample_data").glob("*.xlsx"), FIXTURES / "edge.xlsx", FIXTURES / "report.xlsx"]):
     columns, parsed_rows, sheet = parse_xlsx(path.read_bytes())
     rel = path.relative_to(PROJECT).as_posix()
     xlsx_cases.append({"path": rel, "columns": columns, "rows": parsed_rows, "sheet": sheet})
@@ -69,6 +87,10 @@ csv_inputs = {
     "header_only": ("a,b\n", ","),
     "cr_only": ("a,b\r1,2\r3,4", ","),
     "quote_inside_unquoted": ("a,b\nab\"c,d\n", ","),
+    "title_lines": ("Stock count\nPrinted 1 Dec\n\nitem,qty\npen,3\n", ","),
+    "one_column": ("name\nAli\nBala\n", ","),
+    "total_line": ("item,qty\npen,3\nink,4\nGrand Total,7\n", ","),
+    "total_only_row": ("item,qty\nTotal,7\n", ","),
 }
 csv_cases = []
 for name, (text, delimiter) in csv_inputs.items():
