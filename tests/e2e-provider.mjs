@@ -32,17 +32,20 @@ assert.equal(await page.getByRole('button', { name: 'Ollama', exact: true }).get
 await page.getByRole('button', { name: 'API key', exact: true }).click();
 assert.equal(await page.getByLabel('API key').getAttribute('type'), 'password');
 await page.getByRole('button', { name: 'Test' }).click();
-await page.getByText(/Enter a model name/).waitFor({ timeout: 5000 });
+await page.getByText(/Enter your API key/).waitFor({ timeout: 5000 });   // the address and model come filled in; the key is what is missing
 await page.screenshot({ path: 'tests/shots/provider-key.png' });
 
 // generate through Ollama: the page must call Ollama directly and never the jwork service
 await page.getByRole('button', { name: 'Ollama', exact: true }).click();
 await page.goto(`${base}/generate`, { waitUntil: "domcontentloaded" });
-await page.getByPlaceholder(/Read a CSV of item counts/).fill('Read a CSV of item counts and keep everyone below 50');
+// Generate stops before calling the AI when there is no data, so the sample data goes in first.
+await page.getByRole('button', { name: 'Add sample data' }).first().click();
+await page.getByText(/Added \d+ sample datasets?/).waitFor({ timeout: 15000 });
+await page.locator('#prompt').fill('From inventory, list the items with fewer than 5 in stock and their supplier');
 await page.getByRole('button', { name: /build workflow/i }).click();
-await page.waitForURL(/\/workflows\//, { timeout: 120000 }).catch(() => {});
+await page.waitForURL(/\/editor\//, { timeout: 240000 });
 console.log('POSTs:', [...new Set(sent)]);
 assert.ok(sent.some(u => u.includes('11434/v1/chat/completions')), 'called Ollama directly');
-assert.ok(!sent.some(u => u.includes(':8000') || u.includes('/api/generate')), 'did not call the jwork service');
+assert.ok(!sent.some(u => !u.includes(':11434/')), 'called nothing but Ollama (not the jwork service)');   // Ollama's own /api/generate is its warm-up
 console.log('PASS');
 await browser.close();
