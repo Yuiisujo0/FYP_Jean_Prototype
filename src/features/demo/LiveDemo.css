@@ -1,0 +1,115 @@
+/* "See it work" on the Overview: a chat box that types a request, a dotted canvas where the workflow builds and runs, and the
+   result beside it. Only transform and opacity animate, and only while it plays. */
+.demo__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 2rem; margin-bottom: 1.4rem; }
+.demo__head p { color: var(--text-3); margin-top: 0.3rem; }
+.demo__tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.demo__tabs button {
+  height: 36px; padding: 0 0.95rem; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text-2); font: 600 0.875rem var(--font-sans); cursor: pointer;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
+}
+.demo__tabs button:hover { border-color: var(--border-strong); color: var(--text); }
+.demo__tabs button.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+
+.demo__stage { container-type: inline-size; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
+
+/* ---------- The chat box ---------- */
+.demo-chat {
+  position: relative; z-index: 1; width: min(580px, 100%); margin: 0 auto -3.25rem;
+  border: 1px solid var(--border); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-3);
+}
+.demo-chat__head { display: flex; align-items: center; gap: 0.5rem; padding: 0.8rem 1.15rem; border-bottom: 1px solid var(--border); color: var(--text-2); font-weight: 650; font-size: 0.9rem; }
+.demo-chat__head svg { color: var(--accent); }
+.demo-chat__list {
+  display: flex; flex-direction: column; gap: 0.6rem; height: 168px; padding: 1rem 1.15rem 0.5rem; overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent, #000 2.25rem);   /* older messages fade out at the top */
+}
+.demo-chat__list::before { content: ''; margin-top: auto; }   /* messages sit at the bottom, like a chat */
+.demo-msg { margin: 0; font-size: 0.95rem; line-height: 1.4; animation: demo-rise 0.4s var(--ease) both; }
+.demo-msg--you { align-self: flex-end; max-width: 85%; padding: 0.5rem 0.9rem; border-radius: 16px 16px 4px 16px; background: var(--sunken); color: var(--text); }
+.demo-msg--jwork { display: flex; align-items: flex-start; gap: 0.55rem; max-width: 92%; color: var(--text-2); }
+.demo-msg--jwork svg { flex-shrink: 0; margin-top: 1px; }
+.demo-dots { display: inline-flex; gap: 4px; padding: 7px 0; }
+.demo-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); animation: demo-dot 1s ease-in-out infinite; }
+.demo-dots i:nth-child(2) { animation-delay: 0.15s; }
+.demo-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+.demo-chat__input {
+  display: flex; align-items: center; gap: 0.75rem; height: 50px; margin: 0.5rem 0.75rem 0.75rem; padding: 0 0.45rem 0 1.1rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+}
+.demo-chat__text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: clip; direction: ltr; font-size: 0.95rem; }
+.demo-chat__text em { font-style: normal; color: var(--text-3); }
+.demo-caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; vertical-align: -0.2em; background: var(--accent); animation: demo-blink 1s steps(1) infinite; }
+.demo-chat__send { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--border); color: var(--surface); transition: background 0.2s; }
+.demo-chat__input.has-text .demo-chat__send { background: var(--accent); color: var(--on-accent); }
+
+/* ---------- The canvas: the workflow and its result ---------- */
+.demo__canvas {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); align-items: center; gap: 1.5rem 2rem;
+  min-height: 410px; padding: 5.25rem 2rem 2rem;
+  border-radius: var(--r-lg); background-color: var(--canvas-bg);
+  background-image: radial-gradient(var(--grid-dot) 1.2px, transparent 1.3px); background-size: 20px 20px;
+}
+
+.demo-flow { --w: 112px; --b: 62px; display: flex; justify-content: center; margin: 0; padding: 0; list-style: none; }
+.demo-node { position: relative; display: flex; flex-direction: column; align-items: center; width: var(--w); text-align: center; }
+.demo-node__box {
+  display: grid; place-items: center; width: var(--b); height: var(--b); border: 2px solid color-mix(in srgb, var(--c) 55%, transparent);
+  border-radius: 17px; background: var(--surface); color: var(--c); box-shadow: var(--shadow-1);
+  animation: demo-pop 0.45s var(--ease) both; transition: background 0.3s, border-color 0.3s;
+}
+.demo-node.is-ran .demo-node__box { border-color: var(--c); background: color-mix(in srgb, var(--c) 12%, var(--surface)); }
+.demo-node__link {
+  position: absolute; top: calc(var(--b) / 2 - 1px); left: calc((var(--b) - var(--w)) / 2); width: calc(var(--w) - var(--b)); height: 2px;
+  background: var(--edge); opacity: 0.55; transform-origin: left center; animation: demo-draw 0.35s var(--ease) both;
+}
+.demo-node.is-ran .demo-node__link { background: var(--accent); opacity: 1; }
+.demo-node__name { max-width: 100%; margin-top: 0.6rem; padding: 0 0.2rem; color: var(--text); font-size: 0.85rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: demo-rise 0.4s var(--ease) both; }
+.demo-node__rows { min-height: 1.3em; margin-top: 0.1rem; color: var(--text-3); font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.demo-node.is-ran .demo-node__rows { animation: demo-rise 0.35s var(--ease) both; }
+/* A step the follow-up added or changed is lit for a moment. */
+.demo-node.is-fresh .demo-node__box { animation: demo-pop 0.45s var(--ease) both, demo-ring 1.3s ease-out 0.2s 1; }
+
+.demo-result { min-height: 230px; padding: 1rem 1.1rem 0.9rem; border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-2); animation: demo-rise 0.45s var(--ease) both; }
+.demo-result.is-waiting { border: 1.5px dashed var(--border-strong); background: color-mix(in srgb, var(--surface) 45%, transparent); box-shadow: none; animation: none; }
+.demo-result__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.6rem; }
+.demo-result__head span { color: var(--text-3); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.demo-result table { width: 100%; border-collapse: collapse; font-size: 0.8rem; table-layout: fixed; }
+.demo-result th { padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--border); color: var(--text-3); font-weight: 600; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.demo-result td { padding: 0.38rem 0.4rem; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: demo-rise 0.35s var(--ease) both; animation-delay: calc(var(--i) * 60ms); }
+.demo-result tr:last-child td { border-bottom: 0; }
+.demo-result .num { text-align: right; font-variant-numeric: tabular-nums; }
+.demo-result__more { margin-top: 0.4rem; color: var(--text-3); font-size: 0.78rem; }
+
+.demo__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
+.demo__pause { min-width: 6.5rem; }
+
+@keyframes demo-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes demo-pop { from { opacity: 0; transform: scale(0.6); } }
+@keyframes demo-draw { from { transform: scaleX(0); } }
+@keyframes demo-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 30% { transform: translateY(-4px); opacity: 1; } }
+@keyframes demo-blink { 50% { opacity: 0; } }
+@keyframes demo-ring {
+  0% { box-shadow: var(--shadow-1), 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: var(--shadow-1), 0 0 0 14px transparent; }
+}
+
+/* Narrower: the result goes under the workflow, then the steps shrink and keep only their counts. */
+@container (max-width: 860px) {
+  .demo__canvas { grid-template-columns: minmax(0, 1fr); }
+  .demo-result { min-height: 0; }
+}
+@container (max-width: 560px) {
+  .demo-flow { --w: 56px; --b: 40px; }
+  .demo-node__box { border-radius: 11px; }
+  .demo-node__box svg { width: 16px; height: 16px; }
+  .demo-node__name { display: none; }
+  .demo-node__rows { font-size: 0.62rem; }
+  .demo__canvas { padding: 4.75rem 0.75rem 1rem; }
+  .demo-chat__list { height: 190px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .demo *, .demo *::before { animation: none !important; }
+}
