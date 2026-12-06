@@ -118,15 +118,34 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
     if (!kind) return;
     const step: Step = { id: makeId(), type, name: kind.defaultName, description: kind.defaultDescription, config: { ...kind.defaultConfig } };
 
+    // Added from the list to a workflow that ends in an Output: the new step goes in just before the Output, joined on both
+    // sides, and the Output moves one place right. (It used to land after the Output, joined to nothing.)
+    const hasOutgoing = new Set(flowEdges.map(e => e.source));
+    const ordered = orderSteps(steps, flowEdges);
+    const output = options.append && !options.at && type !== 'OUTPUT' ? ordered.filter(s => s.type === 'OUTPUT' && !hasOutgoing.has(s.id)).pop() : undefined;
+    const into = output ? flowEdges.find(e => e.target === output.id) : undefined;
+
     setNodes(ns => {
+      const cleared = ns.map(n => (n.selected ? { ...n, selected: false } : n));
+      const before = output && ns.find(n => n.id === output.id);
+      if (before) {
+        const x = before.position.x;
+        const moved = cleared.map(n => (n.position.x >= x ? { ...n, position: { ...n.position, x: n.position.x + NODE_GAP_X } } : n));
+        return [...moved, { ...toNode(step, 0), position: { ...before.position }, selected: true }];
+      }
       const rightmost = ns.reduce((m, n) => Math.max(m, n.position.x), Number.NEGATIVE_INFINITY);
       const position = options.at ?? { x: ns.length ? rightmost + NODE_GAP_X : 80, y: NODE_Y };
-      return [...ns.map(n => (n.selected ? { ...n, selected: false } : n)), { ...toNode(step, 0), position, selected: true }];
+      return [...cleared, { ...toNode(step, 0), position, selected: true }];
     });
 
-    if (options.append) {
-      const hasOutgoing = new Set(flowEdges.map(e => e.source));
-      const tail = orderSteps(steps, flowEdges).filter(s => !hasOutgoing.has(s.id) && s.type !== 'OUTPUT').pop();
+    if (output) {
+      setEdges(es => [
+        ...es.filter(e => e.id !== into?.id),
+        ...(into ? [toEdge(newEdge(into.source, step.id))] : []),
+        toEdge(newEdge(step.id, output.id)),
+      ]);
+    } else if (options.append) {
+      const tail = ordered.filter(s => !hasOutgoing.has(s.id) && s.type !== 'OUTPUT').pop();
       if (tail) setEdges(es => [...es, toEdge(newEdge(tail.id, step.id))]);
     }
     return step.id;

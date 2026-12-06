@@ -211,7 +211,7 @@ export function Editor({ flow }: { flow: Flow }) {
     setTimeout(() => setArrived(a => (a === id ? '' : a)), 700);
   };
 
-  // A step added from the list goes to the end of the flow, which may be off screen: the view slides over to it,
+  // A step added from the list goes to the end of the flow (just before the Output), which may be off screen: the view slides over to it,
   // at the zoom the person already has (unless that is too far out to read the new step).
   const addFromLibrary = (type: string) => {
     const id = editor.addNode(type, { append: true });
@@ -394,6 +394,7 @@ export function Editor({ flow }: { flow: Flow }) {
         onRun={run}
         view={view}
         onView={setView}
+        answer={noAnswer ? 'none' : counted && counted.rows.length === 0 ? 'empty' : null}
       />
 
       {view === 'result' ? (

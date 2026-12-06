@@ -17,13 +17,19 @@ interface Props {
   onRun: () => void;
   view: View;
   onView: (view: View) => void;
+  /** The workflow gives no answer: it cannot run here ('none') or its result has no rows ('empty'). */
+  answer?: 'none' | 'empty' | null;
 }
 
-export function EditorToolbar({ name, onName, updatedAt, issues, running, onCheck, onExport, onRun, view, onView }: Props) {
+export function EditorToolbar({ name, onName, updatedAt, issues, running, onCheck, onExport, onRun, view, onView, answer }: Props) {
   const errors = errorCount(issues);
   const warnings = warningCount(issues);
-  const tone = errors ? 'danger' : warnings ? 'warn' : 'ok';
-  const label = errors ? `${errors} ${errors === 1 ? 'error' : 'errors'}` : warnings ? `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : 'Valid';
+  // A workflow can be well formed and still give no answer (a 0-row result): it is never called Valid then.
+  const tone = errors ? 'danger' : warnings || answer ? 'warn' : 'ok';
+  const label = errors ? `${errors} ${errors === 1 ? 'error' : 'errors'}`
+    : answer === 'none' ? 'No answer'
+    : answer === 'empty' ? 'No rows'
+    : warnings ? `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : 'Valid';
 
   return (
     <div className="etool">
