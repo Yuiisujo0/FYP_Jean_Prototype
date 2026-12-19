@@ -2,6 +2,7 @@ import { AlertCircle, ArrowRight, Check, Database, History, LoaderCircle, Messag
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
+import { Segmented } from '../../components/ui/Segmented';
 import { EXAMPLES } from '../../data/examples';
 import { checkByRunning } from '../../lib/agent';
 import { browserAgentDeps } from '../../lib/agentDeps';
@@ -11,6 +12,7 @@ import { chainEdges, defaultPosition, orderSteps } from '../../lib/flowGraph';
 import { addHistory, clearHistory, loadHistory, type HistoryItem } from '../../lib/history';
 import { reducedMotion } from '../../lib/motion';
 import { datasetBriefs } from '../../lib/library';
+import { nameFromRequest } from '../../lib/flowName';
 import { readProvider } from '../../lib/provider';
 import { PROVIDER_LABEL, secondModel } from '../../lib/providerConfig';
 import { addSampleData, SAMPLE_NAMES } from '../../lib/samples';
@@ -19,15 +21,18 @@ import type { AgentRound, Flow } from '../../types';
 import { useDatasets } from '../../state/useDatasets';
 import { useFileDrop } from '../../state/useFileDrop';
 import { useWorkspace } from '../../state/WorkspaceContext';
+import { ExampleBuilder } from './ExampleBuilder';
 import './GeneratePage.css';
 
 const MAX_LENGTH = 500;
 
 export function GeneratePage() {
-  const { flows, addFlow, notify, ollama } = useWorkspace();
+  const { flows, addFlow, createFlow, notify, ollama } = useWorkspace();
   const navigate = useNavigate();
   const location = useLocation();
   const initial = (location.state as { prompt?: string } | null)?.prompt ?? '';
+  // Two ways to build: describe the task in words, or show an example of the finished table.
+  const [mode, setMode] = useState<'words' | 'example'>(new URLSearchParams(location.search).get('by') === 'example' ? 'example' : 'words');
 
   const [prompt, setPrompt] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -163,6 +168,8 @@ export function GeneratePage() {
         }
       }
       if (controller.signal.aborted) return;
+      // A short name from the request; the user can rename it in the editor's title.
+      flow = { ...flow, name: nameFromRequest(text, flows.map(f => f.name)) };
       addFlow(flow);
       setHistory(addHistory(text, flow.id));
       notify(result.valid ? `Workflow generated${status} in ${((Date.now() - started) / 1000).toFixed(1)} s` : 'Workflow generated with issues to review');
@@ -179,8 +186,17 @@ export function GeneratePage() {
       {files.overlay}
       <header className="gen__head">
         <h1>What do you need from your data?</h1>
-        <p>Describe the list or total you need in plain words. jwork works out the steps, tests them on your data, and shows you which rows it kept, left out or could not judge, so you can check the answer before you send it on.</p>
+        <p>{mode === 'words'
+          ? 'Describe the list or total you need in plain words. jwork works out the steps, tests them on your data, and shows you which rows it kept, left out or could not judge, so you can check the answer before you send it on.'
+          : 'Already made this list by hand once? Show jwork the file you started from and the list you made. It finds the steps that give exactly that list, so next month it is one click.'}</p>
+        {!busy && (
+          <Segmented<'words' | 'example'> label="How to build" value={mode} onChange={setMode}
+            options={[{ value: 'words', label: 'Describe it in words' }, { value: 'example', label: 'Show an example' }]} />
+        )}
       </header>
+
+      {mode === 'example' && !busy && <ExampleBuilder onDescribe={text => { setMode('words'); if (text) setTimeout(() => use(text)); }} />}
+      {mode === 'words' && <>
 
       <div ref={card} className={`gen__card card ${busy ? 'is-busy' : ''}`}>
         <label htmlFor="prompt" className="sr-only">Describe your automation</label>
@@ -257,7 +273,7 @@ export function GeneratePage() {
           <Database size={18} aria-hidden />
           <span>
             <b>You have not added any data yet</b>
-            jwork works on tables you add: it reads them here in your browser. Add the sample tables (a staff list, employees, sales orders, inventory) to try it, or upload your own CSV or Excel file.
+            jwork works on tables you add: it reads them here in your browser. Add the sample tables (a staff list, employees, sales orders, inventory, exam results) to try it, or upload your own CSV or Excel file.
           </span>
           <div className="gen__nodata-actions">
             <Button size="sm" variant="primary" loading={adding} icon={<Database size={15} />} onClick={async () => { await addSamples(); setNoData(false); }}>Add sample data</Button>
@@ -315,9 +331,19 @@ export function GeneratePage() {
         </section>
       )}
 
+      {!busy && (
+        <p className="gen__blank">
+          Rather add the steps yourself? <button type="button" onClick={() => navigate(`/editor/${createFlow('').id}`)}>Start with an empty canvas</button>
+        </p>
+      )}
+
+      </>}
+
       <p className="gen__foot">
         <ShieldCheck size={16} aria-hidden />
-        Drafted by an AI model, then checked against the supported operations and tested on your data in this browser.
+        {mode === 'example'
+          ? 'Found by a search in this browser and tested on your data. No AI is used unless you ask it to try.'
+          : 'Drafted by an AI model, then checked against the supported operations and tested on your data in this browser.'}
       </p>
     </div>
   );
