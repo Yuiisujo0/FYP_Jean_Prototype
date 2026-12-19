@@ -49,8 +49,8 @@ test('the prompt lists a seventh dataset', () => {
 });
 
 test('the contract carries the schema, catalogue, example and library', () => {
-  assert.equal(contract.kinds.length, 9);
-  assert.equal(contract.patterns.length, 17);
+  assert.equal(contract.kinds.length, 10);   // EMAIL added 2026-12-13
+  assert.equal(contract.patterns.length, 24);   // 17, plus 5 for dates, blank cells and calculated columns (2026-12-12), plus 2 for email (2026-12-13)
   assert.match(contract.catalogueWithHints, /It is not SQL/);
   assert.doesNotMatch(contract.catalogueWithoutHints, /It is not SQL/);
 });

@@ -15,7 +15,7 @@ from . import config, db
 from .knowledge import KNOWLEDGE, KnowledgeEntry
 
 STOP = set("the a an and or of to in for with from then that this is are it its be on as by at into each me my all just only".split())
-KEY_PARAM = {"READ_CSV": "file", "FILTER": "condition", "TRANSFORM": "operation", "DATABASE": "table", "HTTP_REQUEST": "url",
+KEY_PARAM = {"READ_CSV": "file", "FILTER": "condition", "TRANSFORM": "operation", "DATABASE": "table", "HTTP_REQUEST": "url", "EMAIL": "to",
              "LLM": "task", "OUTPUT": "format", "READ_FILE": "file", "INPUT": "source"}
 
 

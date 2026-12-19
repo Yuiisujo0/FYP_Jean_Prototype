@@ -57,6 +57,12 @@ export const NODE_KINDS: NodeKind[] = [
     defaultConfig: { table: 'records' }, required: ['table'],
   },
   {
+    type: 'EMAIL', label: 'Email each person', category: 'network',
+    blurb: 'Prepare one email for each row',
+    defaultName: 'Email each person', defaultDescription: 'Prepare one email for each row.',
+    defaultConfig: { to: 'email', subject: 'About {name}', body: 'Dear {name},' }, required: ['to', 'subject', 'body'],
+  },
+  {
     type: 'HTTP_REQUEST', label: 'HTTP request', category: 'network', isSource: true,
     blurb: 'Fetch data from an endpoint',
     defaultName: 'Fetch data', defaultDescription: 'Request data from an endpoint.',

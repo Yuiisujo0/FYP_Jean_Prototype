@@ -16,6 +16,8 @@ interface Props {
   onDeleteSeveral: () => void;
 }
 
+const EMAIL_LABELS: Record<string, string> = { to: 'email address column', subject: 'subject', body: 'message' };
+
 export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }: Props) {
   const [adding, setAdding] = useState(false);
   const [newKey, setNewKey] = useState('');
@@ -46,6 +48,7 @@ export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }:
 
   const required = new Set(kindOf(step.type)?.required ?? []);
   const isMode = (key: string) => step.type === 'DATABASE' && key === 'mode';
+  const isEmail = step.type === 'EMAIL';
   // A Database step's mode is always offered, even when the workflow does not set it (the default is replace).
   const params: [string, string][] = Object.entries(step.config);
   if (step.type === 'DATABASE' && !('mode' in step.config)) params.push(['mode', 'replace']);
@@ -86,7 +89,7 @@ export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }:
         {params.map(([key, value]) => (
           <div className="field" key={key}>
             <label className="field__label insp__key" htmlFor={`cfg-${key}`}>
-              {key.replaceAll('_', ' ')}
+              {(isEmail && EMAIL_LABELS[key]) || key.replaceAll('_', ' ')}
               {required.has(key) ? <em>required</em> : isMode(key) ? null : (
                 <button type="button" className="insp__remove" onClick={() => removeConfig(key)} aria-label={`Remove ${key}`}><X size={13} /></button>
               )}
@@ -113,6 +116,11 @@ export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }:
                     ? 'The table is created the first time. After that its columns must match this result. Running again adds the rows again.'
                     : 'Whatever the table held before is replaced. A table you uploaded yourself is never replaced.'}
                 </small>
+              </>
+            ) : isEmail && key === 'body' ? (
+              <>
+                <textarea id={`cfg-${key}`} className="textarea" rows={6} value={value} onChange={e => setConfig(key, e.target.value)} />
+                <small className="insp__hint">Write a column name in braces, such as {'{name}'}, to put each person's own value in. Nothing is sent: after approval each email opens as a draft you send yourself.</small>
               </>
             ) : (
               <>

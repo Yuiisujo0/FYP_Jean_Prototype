@@ -1,12 +1,14 @@
-import { BadgeCheck, CircleAlert, FileSpreadsheet, ListChecks, Lock, Mail, TriangleAlert, Undo2 } from 'lucide-react';
+import { BadgeCheck, Check, CircleAlert, FileSpreadsheet, ListChecks, Lock, Mail, TriangleAlert, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button';
-import { emailDraftUrl, isEmailAddress } from '../../lib/emailDraft';
+import { Segmented } from '../../components/ui/Segmented';
+import { EMAIL_VIA, emailComposeUrl, isEmailAddress, isEmailVia, messageUrl, type EmailVia } from '../../lib/emailDraft';
 import { slug } from '../../lib/format';
+import { KEYS, readString, writeString } from '../../lib/storage';
 import { useCountUp, useFirstShow } from '../../lib/motion';
 import { canAccept, MIN_REASON } from '../../lib/review';
 import { useWorkspace } from '../../state/WorkspaceContext';
-import type { RunException, RunRegister } from '../../types';
+import type { PlannedEmails, RunException, RunRegister } from '../../types';
 import type { FlowEditor } from './useFlowEditor';
 
 const MAX_ROWS_SHOWN = 12;
@@ -139,23 +141,35 @@ export function NeedsYourEye({ editor, onFocusNode }: { editor: FlowEditor; onFo
   );
 }
 
-/** Only an approved result reaches this box: it downloads the report and opens a draft in the user's own email app. */
-function EmailBox({ editor, filename, onDownload }: { editor: FlowEditor; filename: string; onDownload: () => void }) {
+// Outlook first: most companies use Microsoft 365. The person's own choice is remembered.
+const savedVia = (): EmailVia => { const v = readString(KEYS.emailVia, 'outlook'); return isEmailVia(v) ? v : 'outlook'; };
+const viaName: Record<EmailVia, string> = { gmail: 'Gmail', outlook: 'Outlook', app: 'your email app' };
+
+/** Only an approved result reaches this box: it downloads the report and opens a draft in the user's own email. */
+function EmailBox({ editor, filename, onDownload, via, onVia, alsoPeople }: {
+  editor: FlowEditor; filename: string; onDownload: () => void; via: EmailVia; onVia: (v: EmailVia) => void;
+  /** The workflow also emails each person: this box is then only about the report, and the choice of email is made above. */
+  alsoPeople: boolean;
+}) {
   const [to, setTo] = useState('');
   const [opened, setOpened] = useState('');
   const { approval, result } = editor;
   if (!approval || !result) return null;
   const ready = isEmailAddress(to);
+  const pick = (v: EmailVia) => { onVia(v); setOpened(''); };
+  const web = via !== 'app';
   const label = <><Mail size={15} aria-hidden /> Prepare email</>;
   return (
     <div className="review__gate">
-      <p className="review__label">Send by email</p>
+      <p className="review__label">{alsoPeople ? 'Send the report by email' : 'Send by email'}</p>
+      {!alsoPeople && <Segmented<EmailVia> label="Where to write the email" value={via} onChange={pick} options={EMAIL_VIA} />}
       <div className="review__approve review__approve--email">
         <input className="input" type="email" value={to} onChange={e => { setTo(e.target.value); setOpened(''); }} placeholder="name@company.com" aria-label="Recipient's email address" />
         {ready ? (
           <a
             className="btn btn--primary btn--sm"
-            href={emailDraftUrl({ to, workflow: editor.name, rows: result.register?.kept ?? null, approver: approval.approver, approvedOn: when(approval.approvedAt), filename })}
+            href={emailComposeUrl({ to, workflow: editor.name, rows: result.register?.kept ?? null, approver: approval.approver, approvedOn: when(approval.approvedAt), filename }, via)}
+            {...(web ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
             onClick={() => { onDownload(); setOpened(to.trim()); }}
           >
             {label}
@@ -165,9 +179,70 @@ function EmailBox({ editor, filename, onDownload }: { editor: FlowEditor; filena
       <p className="check__hint" role="status">
         <span>
           {opened
-            ? <>The report is in your downloads and a message to {opened} is open in your email app. Attach <b>{filename}</b>, check it and press send.</>
-            : 'This downloads the report and opens a message in your own email app. jwork sends nothing itself.'}
+            ? <>The report is in your downloads and a message to {opened} is open in {viaName[via]}. Attach <b>{filename}</b>, check it and press send.</>
+            : web
+              ? `This downloads the report and opens a message in ${viaName[via]} in a new tab. jwork sends nothing itself.`
+              : 'This downloads the report and opens a message in the email app set up on this computer. jwork sends nothing itself.'}
         </span>
+      </p>
+    </div>
+  );
+}
+
+const emailsOf = (editor: FlowEditor) => editor.pendingActions.find((a): a is PlannedEmails => a.kind === 'email') ?? null;
+const emailCount = (n: number) => `${n} ${n === 1 ? 'email' : 'emails'}`;
+
+/** Before approval: what approving will prepare, with the first email as it will read. */
+function EmailPreview({ batch }: { batch: PlannedEmails }) {
+  const first = batch.messages[0];
+  return (
+    <div className="mail__preview">
+      <p className="check__hint">
+        <Mail size={14} aria-hidden />
+        <span>Approving prepares {emailCount(batch.messages.length)}, one per person. Nothing is sent: you open each one and send it yourself.</span>
+      </p>
+      <details>
+        <summary>See the first email</summary>
+        <dl className="mail__msg">
+          <dt>To</dt><dd className="mono">{first.to}</dd>
+          <dt>Subject</dt><dd>{first.subject}</dd>
+        </dl>
+        <p className="mail__body">{first.body}</p>
+      </details>
+    </div>
+  );
+}
+
+/** After approval: one draft per person. Each click opens that person's email, already written, to check and send. */
+function PeopleEmails({ batch, via, onVia }: { batch: PlannedEmails; via: EmailVia; onVia: (v: EmailVia) => void }) {
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const total = batch.messages.length;
+  const next = batch.messages.findIndex((_, i) => !opened.has(i));
+  const open = (i: number) => setOpened(s => new Set(s).add(i));
+  const linkProps = via !== 'app' ? { target: '_blank', rel: 'noopener noreferrer' } : {};
+  return (
+    <div className="review__gate mail">
+      <p className="review__label">Email each person <small className="mail__count">{opened.size} of {total} opened</small></p>
+      <Segmented<EmailVia> label="Where to write the emails" value={via} onChange={onVia} options={EMAIL_VIA} />
+      {next >= 0 ? (
+        <a className="btn btn--primary btn--sm" href={messageUrl(batch.messages[next], via)} {...linkProps} onClick={() => open(next)}>
+          <Mail size={15} aria-hidden /> Open the next email ({next + 1} of {total})
+        </a>
+      ) : (
+        <p className="check__hint" role="status"><BadgeCheck size={14} aria-hidden /> All {emailCount(total)} are open. Check that each one was sent.</p>
+      )}
+      <ol className="mail__list">
+        {batch.messages.map((m, i) => (
+          <li key={i} className={opened.has(i) ? 'is-opened' : undefined}>
+            <span className="mail__who"><b className="mono">{m.to}</b><small>{m.subject}</small></span>
+            <a className="btn btn--sm" href={messageUrl(m, via)} {...linkProps} onClick={() => open(i)} aria-label={`Open the email to ${m.to}`}>
+              {opened.has(i) ? <><Check size={14} aria-hidden /> Opened</> : 'Open'}
+            </a>
+          </li>
+        ))}
+      </ol>
+      <p className="check__hint">
+        <span>Each email opens in {viaName[via]}{via !== 'app' ? ' in a new tab' : ''}, already written. Check it and press send. jwork sends nothing itself.</span>
       </p>
     </div>
   );
@@ -181,6 +256,9 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
   const [message, setMessage] = useState('');
   // The approval made on this screen just now gets its moment (a stamp); one read back from storage is simply shown.
   const [stamped, setStamped] = useState(false);
+  // One choice of email for everything on this screen, remembered for next time.
+  const [via, setVia] = useState<EmailVia>(savedVia);
+  const pickVia = (v: EmailVia) => { setVia(v); writeString(KEYS.emailVia, v); };
   const { result, gate, approval, approvalCurrent, approvalForResult } = editor;
   // The last decision was made and approving became possible: the button says so once.
   const canApprove = !!gate?.canApprove;
@@ -192,14 +270,15 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
   }, [canApprove]);
   if (!result || !gate) return null;
 
-  const saving = editor.pendingActions.map(a => `“${a.table}”`).join(' and ');
+  const saving = editor.pendingActions.flatMap(a => (a.kind === 'save' ? [`“${a.table}”`] : [])).join(' and ');
+  const emails = emailsOf(editor);
   const doApprove = async () => {
     setApproving(true);
     setMessage('');
     try {
       await editor.approveResult(approver);
       setStamped(true);
-      setMessage(`Approved. ${saving ? `The result is now saved to ${saving}. ` : ''}The report now says so, with fingerprints of the workflow, the input and the result.`);
+      setMessage(`Approved. ${saving ? `The result is now saved to ${saving}. ` : ''}${emails ? `The ${emailCount(emails.messages.length)} are ready below. ` : ''}The report now says so, with fingerprints of the workflow, the input and the result.`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not approve.');
     } finally {
@@ -220,7 +299,8 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
           <BadgeCheck size={18} aria-hidden />
           <span>
             Approved by <b>{approval.approver}</b> on {when(approval.approvedAt)}.{' '}
-            {!approvalCurrent ? 'The workflow has changed since, so that approval no longer applies.'
+            {!approvalCurrent && editor.sameMethod ? 'This run reads another file, so review it and approve it again. What changed is shown with the answer.'
+              : !approvalCurrent ? 'The workflow has changed since, so that approval no longer applies.'
               : approvalForResult ? 'It is the result shown here.' : 'The result shown here is different (the data may have changed), so review and approve it again.'}
           </span>
         </p>
@@ -234,6 +314,7 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
             </ul>
           )}
           {saving && <p className="check__hint">Approving also saves the result to {saving} in the Data library. Nothing is saved before that.</p>}
+          {emails && <EmailPreview batch={emails} />}
           <div className={`review__approve ${unlocked ? 'is-unlocked' : ''}`}>
             <input className="input" value={approver} onChange={e => setApprover(e.target.value)} placeholder="Your name" aria-label="Approver name" />
             <Button variant="primary" size="sm" disabled={!gate.canApprove || !approver.trim()} loading={approving} icon={<BadgeCheck size={15} />} onClick={doApprove}>
@@ -247,7 +328,8 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
       <Button size="sm" icon={<FileSpreadsheet size={15} />} onClick={report}>
         Download report (Excel){approvalForResult ? '' : ', draft'}
       </Button>
-      {approvalForResult && <EmailBox editor={editor} filename={filename} onDownload={report} />}
+      {approvalForResult && emails && <PeopleEmails batch={emails} via={via} onVia={pickVia} />}
+      {approvalForResult && <EmailBox editor={editor} filename={filename} onDownload={report} via={via} onVia={pickVia} alsoPeople={!!emails} />}
     </>
   );
 }

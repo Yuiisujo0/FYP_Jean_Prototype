@@ -36,6 +36,7 @@ export function explainStep(step: Step): string {
           ? `Summarises all rows into one: ${op.aggregates.map(a => (a.column ? `${a.fn} of ${a.column}` : a.fn)).join(', ')}.`
           : `Groups the rows by ${op.by} and works out ${op.aggregates.map(a => (a.column ? `${a.fn} of ${a.column}` : a.fn)).join(', ')} for each group.`;
         case 'join': return `Adds the columns of ${q(op.dataset)} to each row, matching ${op.left}${op.right !== op.left ? ` to ${op.right}` : ''}.`;
+        case 'calc': return `Adds the column ${op.name}, worked out as ${/^days\s/i.test(op.expression) ? `the ${op.expression}` : op.expression}.`;
         default: return `Would apply ${q(c.operation)}, but Run does not understand that, so this step is skipped.`;
       }
     }
@@ -45,6 +46,8 @@ export function explainStep(step: Step): string {
       return (c.mode ?? '').trim().toLowerCase() === 'append'
         ? `Adds the rows to the table ${q(c.table)} in the Data library, keeping what is already there (each run adds them again).`
         : `Saves the rows into the table ${q(c.table)} in the Data library, replacing its contents.`;
+    case 'EMAIL':
+      return `Prepares one email for each row, to the address in ${q(c.to)}, with the subject ${q(c.subject)}. Nothing is sent: after approval each opens as a draft that you send yourself.`;
     case 'OUTPUT':
       return `Shows the result as ${c.format || 'a table'}.`;
     default:

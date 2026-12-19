@@ -8,7 +8,8 @@ export const EXAMPLES = [
   'From sales orders, list the pending orders, largest quantity first',
   'From sales orders, count the orders for each status',
   'From inventory, list the items with fewer than 5 in stock and their supplier',
+  'Email each student who scored below 50 in the exam about the resit',
 ];
 
 /** Shorter labels for the landing cover's chips; each fills the prompt box with the full example. */
-export const EXAMPLE_LABELS = ['Sales staff over 6,000', 'Pending orders', 'Orders by status', 'Low stock'];
+export const EXAMPLE_LABELS = ['Sales staff over 6,000', 'Pending orders', 'Orders by status', 'Low stock', 'Email who failed'];

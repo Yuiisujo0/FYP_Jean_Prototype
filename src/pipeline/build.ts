@@ -23,6 +23,7 @@ function stepName(type: string, config: Record<string, string>): string {
     FILTER: () => `Filter: ${c('condition', 'matching rows')}`,
     TRANSFORM: () => capitalize(c('operation', 'Transform data')),
     DATABASE: () => `Save to ${c('table', 'database')}`,
+    EMAIL: () => 'Email each person',
     HTTP_REQUEST: () => `${c('method', 'GET').toUpperCase()} request`,
     OUTPUT: () => `Output as ${c('format', 'result')}`,
   };

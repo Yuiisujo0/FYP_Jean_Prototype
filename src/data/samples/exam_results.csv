@@ -1,0 +1,19 @@
+student_id,student_name,email,course,score
+B2301,Aina Rahman,aina.rahman@example.com,Database Systems,38
+B2302,Daniel Lim,daniel.lim@example.com,Database Systems,72
+B2303,Nurul Huda,nurul.huda@example.com,Database Systems,45
+B2304,Kevin Tan,kevin.tan@example.com,Database Systems,81
+B2305,Siti Aminah,siti.aminah@example.com,Database Systems,64
+B2306,Farid Ismail,farid.ismail.example.com,Database Systems,29
+B2307,Grace Wong,grace.wong@example.com,Programming Fundamentals,90
+B2308,Hafiz Osman,,Programming Fundamentals,41
+B2309,Mei Ling Chua,meiling.chua@example.com,Programming Fundamentals,55
+B2310,Arjun Nair,arjun.nair@example.com,Programming Fundamentals,47
+B2311,Chloe Ngu,chloe.ngu@example.com,Programming Fundamentals,68
+B2312,Iskandar Bakar,iskandar.bakar@example.com,Programming Fundamentals,76
+B2313,Jessica Yong,jessica.yong@example.com,Discrete Mathematics,33
+B2314,Luqman Hakim,luqman.hakim@example.com,Discrete Mathematics,59
+B2315,Priya Devi,priya.devi@example.com,Discrete Mathematics,84
+B2316,Ryan Ting,ryan.ting@example.com,Discrete Mathematics,50
+B2317,Zara Abdullah,zara.abdullah@example.com,Discrete Mathematics,49
+B2318,Wei Jie Ong,weijie.ong@example.com,Discrete Mathematics,62

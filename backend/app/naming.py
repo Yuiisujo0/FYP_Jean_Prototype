@@ -21,6 +21,7 @@ def step_name(type_: str, config: dict[str, str]) -> str:
         "FILTER": lambda: f"Filter: {c('condition', 'matching rows')}",
         "TRANSFORM": lambda: c("operation", "Transform data").capitalize(),
         "DATABASE": lambda: f"Save to {c('table', 'database')}",
+        "EMAIL": lambda: "Email each person",
         "HTTP_REQUEST": lambda: f"{c('method', 'GET').upper()} request",
         "OUTPUT": lambda: f"Output as {c('format', 'result')}",
     }

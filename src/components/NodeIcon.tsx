@@ -1,4 +1,4 @@
-import { ArrowUpRight, Cloud, Database, FileInput, FileText, Filter, Shapes, Sheet, Sparkles, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Cloud, Database, FileInput, FileText, Filter, Mail, Shapes, Sheet, Sparkles, type LucideIcon } from 'lucide-react';
 
 const ICONS: Record<string, LucideIcon> = {
   INPUT: FileInput,
@@ -9,6 +9,7 @@ const ICONS: Record<string, LucideIcon> = {
   TRANSFORM: Shapes,
   DATABASE: Database,
   HTTP_REQUEST: Cloud,
+  EMAIL: Mail,
   OUTPUT: ArrowUpRight,
 };
 

@@ -6,7 +6,7 @@ import type { PatternContract, RetrievedEntry } from './types.ts';
 
 const STOP = new Set('the a an and or of to in for with from then that this is are it its be on as by at into each me my all just only'.split(' '));
 const KEY_PARAM: Record<string, string> = {
-  READ_CSV: 'file', FILTER: 'condition', TRANSFORM: 'operation', DATABASE: 'table', HTTP_REQUEST: 'url',
+  READ_CSV: 'file', FILTER: 'condition', TRANSFORM: 'operation', DATABASE: 'table', HTTP_REQUEST: 'url', EMAIL: 'to',
   LLM: 'task', OUTPUT: 'format', READ_FILE: 'file', INPUT: 'source',
 };
 

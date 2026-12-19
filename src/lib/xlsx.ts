@@ -8,7 +8,7 @@
  * Tested in tests/xlsx.test.ts by reading the file back with the app's own reader (src/lib/tables.ts).
  */
 import { strToU8, zipSync } from 'fflate';
-import type { AgentRound, ApprovalRecord, RunResult, SecondOpinion, Step } from '../types';
+import type { AgentRound, ApprovalRecord, RunResult, SecondOpinion, SinceRecord, Step } from '../types';
 import { explainStep } from './explain.ts';
 import type { Assumption, ReviewDecisions } from './review.ts';
 
@@ -98,6 +98,8 @@ export interface ReportInput {
   checks: AgentRound[];
   secondOpinion?: SecondOpinion;
   madeAt: Date;
+  /** What changed since the approval before, when this result comes from running the same steps on another file. */
+  since?: SinceRecord | null;
 }
 
 const MAX_ROWS_LISTED = 60;
@@ -179,11 +181,40 @@ export function reportSheets(r: ReportInput): Sheet[] {
       ['Workflow fingerprint (SHA-256)', a.workflowHash], ['Input fingerprint (SHA-256)', a.inputHash ?? 'no input'], ['Output fingerprint (SHA-256)', a.outputHash]);
   }
 
-  return [
+  const sheets: Sheet[] = [
     resultSheet,
     { name: 'Review', rows: review, bold: reviewBold, widths: [30, 22, 70, 30, 40] },
     { name: 'Method', rows: method, bold: methodBold, widths: [32, 70, 70] },
   ];
+
+  // 4. Emails: who gets which message. jwork sends none; the person opens each one as a draft after approval.
+  for (const a of result.actions ?? []) {
+    if (a.kind !== 'email') continue;
+    const rows: Cell[][] = [
+      ['Step', names.get(a.stepId) ?? a.stepName],
+      ['Status', r.approval ? 'Approved: each email opens as a draft for the approver to check and send' : 'DRAFT: nothing is prepared until the result is approved'],
+      [],
+      ['Source row', 'To', 'Subject', 'Message'],
+      ...a.messages.map(m => [sourceRows(m.rows), m.to, m.subject, m.body]),
+    ];
+    sheets.push({ name: 'Emails', rows, bold: [3], widths: [11, 30, 40, 80] });
+  }
+
+  // 5. Changes: the same steps ran on another file after an approval; what differs from that approved result.
+  if (r.since) {
+    const s = r.since;
+    const KIND = { unchecked: 'Cannot be checked now', joined: 'New in the list', left: 'Left the list', changed: 'Changed', checked: 'Checked now, not in the list' };
+    const rows: Cell[][] = [
+      ['Compared with', `The result ${s.approver} approved on ${new Date(s.approvedAt).toISOString()}${s.from ? ` (${s.from})` : ''}`],
+      ['Rows matched on', s.key], ['Rows the same', s.unchanged], [],
+      ['Change', s.key, 'What the row is', 'What changed'],
+      ...s.changes.map(c => [KIND[c.kind], asCell(c.key), c.label,
+        c.cells.length ? c.cells.map(x => `${x.column}: ${x.before.trim() || 'blank'} → ${x.after.trim() || 'blank'}`).join('; ') : c.reason ?? '']),
+    ];
+    if (!s.changes.length) rows.push(['No row changed.']);
+    sheets.push({ name: 'Changes', rows, bold: [4], widths: [30, 18, 34, 70] });
+  }
+  return sheets;
 }
 
 export const buildReport = (r: ReportInput) => buildXlsx(reportSheets(r));

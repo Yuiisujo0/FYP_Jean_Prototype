@@ -79,7 +79,7 @@ export const contract: Contract = {
    "defaultConfig": {
     "condition": "stock < 5"
    },
-   "hint": "condition compares column names with values using < <= > >= == != contains in, joined by and / or, with brackets. Examples: stock < 5 ; status == shipped and quantity >= 20 ; region in (South, West) ; salary between 4000 and 6000. Put brackets around an or: quantity >= 20 and (region == South or region == West). It is not SQL: no SELECT, no subqueries."
+   "hint": "condition compares column names with values using < <= > >= == != contains in, joined by and / or, with brackets. Examples: stock < 5 ; status == shipped and quantity >= 20 ; region in (South, West) ; salary between 4000 and 6000. Put brackets around an or: quantity >= 20 and (region == South or region == West). Dates: due_date < today - 30 days ; claim_date during last month ; opened between 2026-11-01 and 2026-11-30. An empty cell: stock is blank. It is not SQL: no SELECT, no subqueries."
   },
   {
    "type": "TRANSFORM",
@@ -94,7 +94,7 @@ export const contract: Contract = {
    "defaultConfig": {
     "operation": "select columns"
    },
-   "hint": "operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a. After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for (the largest b per a is max b, the total is sum b, how many is count). Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N."
+   "hint": "operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a ; add column c = a * b (also + - / and brackets) ; add column c = days since a. After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for (the largest b per a is max b, the total is sum b, how many is count). Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N."
   },
   {
    "type": "DATABASE",
@@ -110,6 +110,25 @@ export const contract: Contract = {
     "table": "records"
    },
    "hint": ""
+  },
+  {
+   "type": "EMAIL",
+   "label": "Email each row",
+   "defaultName": "Email each row",
+   "defaultDescription": "Prepare one email for each row.",
+   "required": [
+    "to",
+    "subject",
+    "body"
+   ],
+   "optional": [],
+   "isSource": false,
+   "defaultConfig": {
+    "to": "email",
+    "subject": "About {name}",
+    "body": "Dear {name},"
+   },
+   "hint": "to is the column that holds the email address. subject and body are the message: write a column name in braces, such as {name} or {score}, to put each row's value in. Nothing is sent: after approval the person opens and sends each email. Use it only when the request asks to email, message or notify the people in the rows. Put it before OUTPUT, after the steps that choose the rows."
   },
   {
    "type": "HTTP_REQUEST",
@@ -287,6 +306,32 @@ export const contract: Contract = {
         "type": {
          "type": "string",
          "enum": [
+          "EMAIL"
+         ]
+        },
+        "to": {
+         "type": "string"
+        },
+        "subject": {
+         "type": "string"
+        },
+        "body": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "to",
+        "subject",
+        "body"
+       ]
+      },
+      {
+       "type": "object",
+       "properties": {
+        "type": {
+         "type": "string",
+         "enum": [
           "HTTP_REQUEST"
          ]
         },
@@ -329,11 +374,146 @@ export const contract: Contract = {
    "steps"
   ]
  },
- "catalogueWithHints": "- INPUT: Receive data to start a flow. Can start a workflow. Parameters: source (required).\n- READ_FILE: Load a file from disk. Can start a workflow. Parameters: file (required).\n- READ_CSV: Read rows from a CSV table. Can start a workflow. Parameters: file (required), delimiter (optional). file is the name of an uploaded dataset.\n- LLM: Process text with a local model. Parameters: task (optional).\n- FILTER: Keep rows that match a rule. Parameters: condition (required). condition compares column names with values using < <= > >= == != contains in, joined by and / or, with brackets. Examples: stock < 5 ; status == shipped and quantity >= 20 ; region in (South, West) ; salary between 4000 and 6000. Put brackets around an or: quantity >= 20 and (region == South or region == West). It is not SQL: no SELECT, no subqueries.\n- TRANSFORM: Reshape fields for the next step. Parameters: operation (required). operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a. After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for (the largest b per a is max b, the total is sum b, how many is count). Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N.\n- DATABASE: Save records to SQLite. Parameters: table (required).\n- HTTP_REQUEST: Fetch data from an endpoint. Can start a workflow. Parameters: method (required), url (required).\n- OUTPUT: Deliver the final result. Parameters: format (required).",
- "catalogueWithoutHints": "- INPUT: Receive data to start a flow. Can start a workflow. Parameters: source (required).\n- READ_FILE: Load a file from disk. Can start a workflow. Parameters: file (required).\n- READ_CSV: Read rows from a CSV table. Can start a workflow. Parameters: file (required), delimiter (optional).\n- LLM: Process text with a local model. Parameters: task (optional).\n- FILTER: Keep rows that match a rule. Parameters: condition (required).\n- TRANSFORM: Reshape fields for the next step. Parameters: operation (required).\n- DATABASE: Save records to SQLite. Parameters: table (required).\n- HTTP_REQUEST: Fetch data from an endpoint. Can start a workflow. Parameters: method (required), url (required).\n- OUTPUT: Deliver the final result. Parameters: format (required).",
+ "catalogueWithHints": "- INPUT: Receive data to start a flow. Can start a workflow. Parameters: source (required).\n- READ_FILE: Load a file from disk. Can start a workflow. Parameters: file (required).\n- READ_CSV: Read rows from a CSV table. Can start a workflow. Parameters: file (required), delimiter (optional). file is the name of an uploaded dataset.\n- LLM: Process text with a local model. Parameters: task (optional).\n- FILTER: Keep rows that match a rule. Parameters: condition (required). condition compares column names with values using < <= > >= == != contains in, joined by and / or, with brackets. Examples: stock < 5 ; status == shipped and quantity >= 20 ; region in (South, West) ; salary between 4000 and 6000. Put brackets around an or: quantity >= 20 and (region == South or region == West). Dates: due_date < today - 30 days ; claim_date during last month ; opened between 2026-11-01 and 2026-11-30. An empty cell: stock is blank. It is not SQL: no SELECT, no subqueries.\n- TRANSFORM: Reshape fields for the next step. Parameters: operation (required). operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a ; add column c = a * b (also + - / and brackets) ; add column c = days since a. After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for (the largest b per a is max b, the total is sum b, how many is count). Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N.\n- DATABASE: Save records to SQLite. Parameters: table (required).\n- EMAIL: Prepare one email for each row. Parameters: to (required), subject (required), body (required). to is the column that holds the email address. subject and body are the message: write a column name in braces, such as {name} or {score}, to put each row's value in. Nothing is sent: after approval the person opens and sends each email. Use it only when the request asks to email, message or notify the people in the rows. Put it before OUTPUT, after the steps that choose the rows.\n- HTTP_REQUEST: Fetch data from an endpoint. Can start a workflow. Parameters: method (required), url (required).\n- OUTPUT: Deliver the final result. Parameters: format (required).",
+ "catalogueWithoutHints": "- INPUT: Receive data to start a flow. Can start a workflow. Parameters: source (required).\n- READ_FILE: Load a file from disk. Can start a workflow. Parameters: file (required).\n- READ_CSV: Read rows from a CSV table. Can start a workflow. Parameters: file (required), delimiter (optional).\n- LLM: Process text with a local model. Parameters: task (optional).\n- FILTER: Keep rows that match a rule. Parameters: condition (required).\n- TRANSFORM: Reshape fields for the next step. Parameters: operation (required).\n- DATABASE: Save records to SQLite. Parameters: table (required).\n- EMAIL: Prepare one email for each row. Parameters: to (required), subject (required), body (required).\n- HTTP_REQUEST: Fetch data from an endpoint. Can start a workflow. Parameters: method (required), url (required).\n- OUTPUT: Deliver the final result. Parameters: format (required).",
  "exampleRequest": "Pull weather data from an API and show just the temperature and city",
  "exampleAnswer": "{\"steps\":[{\"type\":\"HTTP_REQUEST\",\"method\":\"GET\",\"url\":\"https://api.example.com/weather\"},{\"type\":\"TRANSFORM\",\"operation\":\"select temperature, city\"},{\"type\":\"OUTPUT\",\"format\":\"table\"}]}",
  "patterns": [
+  {
+   "id": "D1",
+   "title": "Filter rows in a month",
+   "request": "Show the sales orders placed in March 2026",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "sales_orders",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "order_date during 2026-03"
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": true
+  },
+  {
+   "id": "D2",
+   "title": "Filter rows before a date",
+   "request": "Which device loans were due before 1 February 2026?",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "device_loans",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "due_on < 2026-02-01"
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": true
+  },
+  {
+   "id": "D3",
+   "title": "Add a calculated column",
+   "request": "Add the value of each order, the quantity times the unit price",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "sales_orders",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "TRANSFORM",
+     "config": {
+      "operation": "add column order_value = quantity * unit_price"
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": true
+  },
+  {
+   "id": "D4",
+   "title": "Rows with a blank value",
+   "request": "Which expense claims have no amount filled in?",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "expense_claims",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "amount_rm is blank"
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": true
+  },
+  {
+   "id": "D5",
+   "title": "Filter rows from the last days",
+   "request": "Maintenance tickets opened in the last 30 days",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "maintenance_tickets",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "opened_on >= today - 30 days"
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": false
+  },
   {
    "id": "E1",
    "title": "Filter on text and number",
@@ -474,6 +654,76 @@ export const contract: Contract = {
     }
    ],
    "verified": true
+  },
+  {
+   "id": "M1",
+   "title": "Email each person in a filtered list",
+   "request": "Email each student who failed the exam about the resit",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "exam_results",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "score < 50"
+     }
+    },
+    {
+     "type": "EMAIL",
+     "config": {
+      "to": "email",
+      "subject": "Resit for {course}",
+      "body": "Dear {student_name},\n\nYour score for {course} was {score}, below the pass mark of 50. Please register for the resit."
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": false
+  },
+  {
+   "id": "M2",
+   "title": "Notify each person by email",
+   "request": "Send a reminder email to every customer whose invoice is overdue",
+   "steps": [
+    {
+     "type": "READ_CSV",
+     "config": {
+      "file": "invoices",
+      "delimiter": ","
+     }
+    },
+    {
+     "type": "FILTER",
+     "config": {
+      "condition": "status == overdue"
+     }
+    },
+    {
+     "type": "EMAIL",
+     "config": {
+      "to": "email",
+      "subject": "Invoice {invoice_no} is overdue",
+      "body": "Dear {customer},\n\nInvoice {invoice_no} for RM {amount} was due on {due_date}. Please arrange the payment."
+     }
+    },
+    {
+     "type": "OUTPUT",
+     "config": {
+      "format": "table"
+     }
+    }
+   ],
+   "verified": false
   },
   {
    "id": "O1",

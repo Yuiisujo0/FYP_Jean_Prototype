@@ -36,16 +36,24 @@ NODE_KINDS: list[NodeKind] = [
              required=("condition",), default_config={"condition": "stock < 5"},
              hint="condition compares column names with values using < <= > >= == != contains in, joined by and / or, with brackets. "
                   "Examples: stock < 5 ; status == shipped and quantity >= 20 ; region in (South, West) ; salary between 4000 and 6000. "
-                  "Put brackets around an or: quantity >= 20 and (region == South or region == West). It is not SQL: no SELECT, no subqueries."),
+                  "Put brackets around an or: quantity >= 20 and (region == South or region == West). "
+                  "Dates: due_date < today - 30 days ; claim_date during last month ; opened between 2026-11-01 and 2026-11-30. "
+                  "An empty cell: stock is blank. It is not SQL: no SELECT, no subqueries."),
     NodeKind("TRANSFORM", "Transform", "Reshape fields for the next step", "Transform data", "Reshape fields for the next step.",
              required=("operation",), default_config={"operation": "select columns"},
              hint="operation is exactly one of: select columns a, b ; drop columns a, b ; rename a to b ; sort by a ; sort by a desc ; limit N ; remove duplicates ; remove duplicates by a, b ; "
-                  "group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a. "
+                  "group by a: max b ; group by a: count ; summarise: sum b, average b ; join other_dataset on a ; "
+                  "add column c = a * b (also + - / and brackets) ; add column c = days since a. "
                   "After group by a: or summarise:, list one or more of count, sum b, average b, min b, max b, separated by commas: only what the request asks for "
                   "(the largest b per a is max b, the total is sum b, how many is count). "
                   "Use one TRANSFORM step per operation. The N highest or lowest: sort by a desc (or sort by a), then limit N."),
     NodeKind("DATABASE", "Database", "Save records to SQLite", "Save to database", "Store structured records.",
              required=("table",), default_config={"table": "records"}),
+    NodeKind("EMAIL", "Email each row", "Prepare one email for each row", "Email each row", "Prepare one email for each row.",
+             required=("to", "subject", "body"), default_config={"to": "email", "subject": "About {name}", "body": "Dear {name},"},
+             hint="to is the column that holds the email address. subject and body are the message: write a column name in braces, "
+                  "such as {name} or {score}, to put each row's value in. Nothing is sent: after approval the person opens and sends each email. "
+                  "Use it only when the request asks to email, message or notify the people in the rows. Put it before OUTPUT, after the steps that choose the rows."),
     NodeKind("HTTP_REQUEST", "HTTP request", "Fetch data from an endpoint", "Fetch data", "Request data from an endpoint.",
              required=("method", "url"), is_source=True, default_config={"method": "GET", "url": "https://example.local/data"}),
     NodeKind("OUTPUT", "Output", "Deliver the final result", "Output", "Prepare workflow results.",
