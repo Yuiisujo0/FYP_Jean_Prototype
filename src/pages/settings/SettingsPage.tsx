@@ -128,7 +128,7 @@ function ModelSection() {
       </Row>
 
       {provider.kind === 'service' && (
-        <Row title="Service address" hint="Set when the site is built (VITE_API_URL). Locally it is the jwork backend.">
+        <Row title="Service address" hint="The free hosted service. The developer can point it elsewhere when building the site (VITE_API_URL).">
           <code>{API_URL}</code>
         </Row>
       )}

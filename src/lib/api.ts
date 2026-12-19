@@ -11,7 +11,9 @@ import { refineWorkflow, reviseWorkflow } from '../pipeline/refine';
 import { withStrictSchema } from '../pipeline/strictSchema';
 import { ollamaApiBase, ollamaHelp, providerProblem, readProvider, type ProviderConfig } from './provider';
 
-export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
+/** The free hosted service. `npm run dev:all` points the app at the local Python backend instead (VITE_API_URL). */
+export const HOSTED_API_URL = 'https://jwork-ai.jwork-fyp.workers.dev';
+export const API_URL = (import.meta.env.VITE_API_URL || HOSTED_API_URL).replace(/\/$/, '');
 
 export interface GenerateResult {
   flow: Flow;
