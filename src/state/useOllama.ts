@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ModelStatus } from '../types';
 import { API_URL } from '../lib/api';
 import { cleanBaseUrl } from '../pipeline/openaiAi';
-import { datasetBriefs } from '../lib/library';
+import { DATASETS_CHANGED, datasetBriefs } from '../lib/library';
 import { buildMessages, reviseMessages } from '../pipeline/prompt';
 import { ollamaApiBase, ollamaHelp, providerProblem, readProvider, writeProvider, type ProviderConfig } from '../lib/provider';
 
@@ -21,7 +21,7 @@ export function useOllama() {
   const latest = useRef(provider);
   latest.current = provider;
   const run = useRef(0);   // a later check replaces an earlier one that is still in flight
-  const warmed = useRef('');   // the Ollama address and model already asked to load during this visit
+  const warmed = useRef('');   // the Ollama address, model and datasets the prompt cache was last primed with
 
   const setProvider = useCallback((patch: Partial<ProviderConfig>) => {
     const next = { ...latest.current, ...patch };
@@ -102,6 +102,19 @@ export function useOllama() {
     return () => clearInterval(timer);
   }, [status, provider.kind, probe]);
 
+  // A dataset added, replaced or deleted changes the list every prompt carries, so the cached opening no longer matches:
+  // prime it again (once the library has settled; "Add sample data" writes four datasets in a row).
+  useEffect(() => {
+    if (provider.kind !== 'ollama' || status !== 'online') return;
+    let timer = 0;
+    const onChange = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => warmUp(latest.current.ollamaUrl, latest.current.ollamaModel.trim(), warmed), 1500);
+    };
+    window.addEventListener(DATASETS_CHANGED, onChange);
+    return () => { clearTimeout(timer); window.removeEventListener(DATASETS_CHANGED, onChange); };
+  }, [provider.kind, status]);
+
   /** A short name for the model in use, e.g. "gpt-oss-20b", or a neutral label when none is known. */
   const modelName = (provider.kind === 'ollama' ? provider.ollamaModel : provider.kind === 'custom' ? provider.customModel : models[0])?.split('/').pop() || 'AI service';
   return { provider, setProvider, status, models, modelName, error, check };
@@ -112,21 +125,23 @@ export function useOllama() {
  * the opening of the generate and the revise prompt once, asking for a single token. Ollama keeps recent prompts and
  * reuses the part a new prompt shares with one of them, so the user's first request and the agent's first revision no
  * longer process the whole prompt. Measured on a 4 GB GPU with qwen2.5:7b: without this, the first generate took 15 s of
- * prompt processing and the first revision 17.5 s; the second ones 4.8 s and 2.5 s. Runs once per address and model per
- * visit; failures are ignored, because the real request reports any problem. The prompts are the real ones, unchanged.
+ * prompt processing and the first revision 17.5 s; the second ones 4.8 s and 2.5 s. Runs once per address, model and
+ * set of datasets, and again when the Data library changes: primed before the user's data was added, the first request
+ * still read its prompt for 5.5 s instead of 2.1 s (qwen2.5:7b, 2026-12-06). Failures are ignored, because the real request
+ * reports any problem. The prompts are the real ones, unchanged.
  */
 function warmUp(url: string, model: string, warmed: { current: string }) {
-  const key = `${url}|${model}`;
-  if (warmed.current === key) return;
-  warmed.current = key;
   const base = ollamaApiBase(url).replace(/\/v1$/, '');
   const post = (path: string, body: object) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, keep_alive: '15m', ...body }) });
   const prime = (messages: { role: string; content: string }[]) => post('/api/chat', { messages, stream: false, options: { num_predict: 1, temperature: 0 } });
   void (async () => {
-    await post('/api/generate', {});
     // With the user's own datasets (names and columns, as every request sends them): the system prompt then matches the
     // real one to the end, and the worked example after it is cached too. Only the last message is new per request.
     const datasets = await datasetBriefs();
+    const key = `${url}|${model}|${JSON.stringify(datasets)}`;
+    if (warmed.current === key) return;
+    warmed.current = key;
+    await post('/api/generate', {});
     await prime(buildMessages('Show the data', [], datasets));
     await prime(reviseMessages('Show the data', [], 'The result has 0 rows.', datasets));
   })().catch(() => {});

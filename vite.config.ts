@@ -24,4 +24,15 @@ const baseSlash = (): Plugin => ({
 export default defineConfig({
   plugins: [react(), baseSlash()],
   base,
+  build: {
+    rolldownOptions: {
+      output: {
+        // React and the router change only when a package is updated, not with every push of the app, so they get a file
+        // of their own: its name (and the copy in a returning visitor's browser cache) stays the same across deploys.
+        codeSplitting: {
+          groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ }],
+        },
+      },
+    },
+  },
 });

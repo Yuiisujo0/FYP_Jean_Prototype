@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createLibrary, memoryStore, type ParsedFile } from '../src/lib/library.ts';
-import { parseUpload } from '../src/lib/tables.ts';
+import { parseUpload } from '../src/lib/upload.ts';
 
 const sample = (name: string): ParsedFile => {
   const bytes = new Uint8Array(readFileSync(`sample_data/${name}`));

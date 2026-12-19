@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { carryOut, runFlow, type NodeReport, type RunContext } from '../src/lib/engine.ts';
 import { explainStep } from '../src/lib/explain.ts';
 import { createLibrary, memoryStore, type ParsedFile } from '../src/lib/library.ts';
-import { parseUpload } from '../src/lib/tables.ts';
+import { parseUpload } from '../src/lib/upload.ts';
 import type { Step } from '../src/types.ts';
 
 const csv = (filename: string, text: string): ParsedFile => ({ ...parseUpload(filename, { text }), filename });

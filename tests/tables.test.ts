@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { parseCsv, parseUpload, parseXlsx, tableFromMatrix } from '../src/lib/tables.ts';
+import { parseCsv, tableFromMatrix } from '../src/lib/tables.ts';
+import { parseUpload, parseXlsx } from '../src/lib/upload.ts';
 
 const golden = JSON.parse(readFileSync('backend/eval/golden_tables.json', 'utf-8')) as {
   xlsx: { path: string; columns: string[]; rows: Record<string, string>[]; sheet: string }[];

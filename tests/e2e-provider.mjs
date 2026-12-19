@@ -39,8 +39,15 @@ await page.screenshot({ path: 'tests/shots/provider-key.png' });
 await page.getByRole('button', { name: 'Ollama', exact: true }).click();
 await page.goto(`${base}/generate`, { waitUntil: "domcontentloaded" });
 // Generate stops before calling the AI when there is no data, so the sample data goes in first.
+const primes = () => sent.filter(u => u.endsWith(':11434/api/chat')).length;
+const loaded = primes();
+for (let i = 0; i < 120 && primes() < loaded + 2; i++) await page.waitForTimeout(500);   // this page load's own two primes
+const primesBefore = primes();
 await page.getByRole('button', { name: 'Add sample data' }).first().click();
 await page.getByText(/Added \d+ sample datasets?/).waitFor({ timeout: 15000 });
+// New data changes the dataset list every prompt carries, so the prompt cache is primed again with it (useOllama.ts).
+for (let i = 0; i < 60 && primes() === primesBefore; i++) await page.waitForTimeout(500);
+assert.ok(primes() > primesBefore, 'primed the prompt cache again after the data changed');
 await page.locator('#prompt').fill('From inventory, list the items with fewer than 5 in stock and their supplier');
 await page.getByRole('button', { name: /build workflow/i }).click();
 await page.waitForURL(/\/editor\//, { timeout: 240000 });

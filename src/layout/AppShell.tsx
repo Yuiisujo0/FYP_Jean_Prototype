@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Toast } from '../components/ui/Toast';
 import { Landing } from '../features/landing/Landing';
@@ -79,7 +79,11 @@ export function AppShell() {
         <div className="shell__main">
           <Topbar collapsed={collapsed} onToggleSidebar={toggleSidebar} />
           <main className="shell__content" id="main">
-            <Outlet />
+            {/* A page that is not downloaded yet (see App.tsx) keeps the sidebar and top bar up; the content area stays empty for
+                the moment it takes, rather than a spinner flashing on a fast connection. */}
+            <Suspense fallback={<div className="page" aria-busy="true" />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
         <Toast />

@@ -6,7 +6,7 @@ import { checkByRunning, type RevisionReply } from '../src/lib/agent.ts';
 import { runFlow, type RunContext, type Table } from '../src/lib/engine.ts';
 import { observeRun } from '../src/lib/observe.ts';
 import { approve, assumptionsFor, emptyDecisions, readApproval, reviewGate, sha256, tableHash, workflowHash, type ReviewDecisions } from '../src/lib/review.ts';
-import { parseXlsx } from '../src/lib/tables.ts';
+import { parseXlsx } from '../src/lib/upload.ts';
 import { asCell, buildReport, buildXlsx, reportSheets } from '../src/lib/xlsx.ts';
 import type { Step } from '../src/types.ts';
 
