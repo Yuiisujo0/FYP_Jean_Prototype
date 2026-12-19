@@ -141,6 +141,7 @@ const SIGNAL_TEXT: Record<string, string> = {
   added_not: 'a filter leaves out a value the request asks for.',
   missing_drop: 'the request asks to leave some columns out, and no step drops them.',
   limit_before_sort: 'the rows are cut before they are sorted, so the limit keeps the wrong ones.',
+  wrong_bound: 'a filter puts the row exactly at a limit on the wrong side of it ("fewer than 5" written as <= 5).',
   run_error: 'the run stopped with an error.',
   no_rows: 'the result was empty.',
   skipped_step: 'a step did not run.',

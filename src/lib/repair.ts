@@ -15,7 +15,8 @@
  *   lost_not        "not X" in the request, but the filter keeps X → == becomes !=, in becomes not in;
  *   yes_no_value    a yes/no column compared with True / False → compare it with the word the column uses;
  *   extra_columns   a step keeps columns the request never asked for → take that step out;
- *   wrong_sort      "the largest fines" sorted by a text column → sort by the number column the request names.
+ *   wrong_sort      "the largest fines" sorted by a text column → sort by the number column the request names;
+ *   wrong_bound     "fewer than 5" written as <= 5 → the comparison the request's words give (<).
  *
  * repairPhrasing rewrites operations the engine does not read but whose meaning is plain ("select distinct city",
  * "sum salary", "order by price") into the operations it does read. It needs no finding, only the steps.
@@ -409,6 +410,16 @@ export function repairPhrasing(given: Step[], datasets: DatasetOutline[] = []): 
   return notes.length ? { steps: tidy, notes } : null;
 }
 
+/** The one ordering comparison (< <= > >=) with the number `value` gets the sign `op`; null if there is not exactly one. */
+function withBoundChanged(condition: string, value: string, op: string): string | null {
+  let tokens: string[];
+  try { tokens = tokenize(condition); } catch { return null; }
+  const at = tokens.flatMap((t, i) => (['<', '<=', '>', '>='].includes(t) && tokens[i + 1] !== undefined && Number(unquote(tokens[i + 1])) === Number(value) ? [i] : []));
+  if (at.length !== 1) return null;
+  tokens[at[0]] = op;
+  return tidy(tokens);
+}
+
 export function repairByRules(request: string, steps: Step[], findings: Finding[], input: { columns: string[] } | undefined, datasets: DatasetOutline[] = []): Repaired | null {
   if (!findings.length || !input) return null;
   let work = steps.map(s => ({ ...s, config: { ...s.config } }));
@@ -456,6 +467,9 @@ export function repairByRules(request: string, steps: Step[], findings: Finding[
   }
   for (const f of findings.filter(x => x.kind === 'yes_no_value' && x.column && x.value && x.other)) {
     editFilter(f.stepId, c => withValueReplaced(c, f.column!, f.value!, f.other!), `Compared ${f.column} with the word the column uses instead of “${f.value}”: it holds its answers as words.`);
+  }
+  for (const f of findings.filter(x => x.kind === 'wrong_bound' && x.value && x.other)) {
+    editFilter(f.stepId, c => withBoundChanged(c, f.value!, f.other!), `Compared ${f.column} ${f.other} ${f.value}, because that is the limit your request's words give.`);
   }
   for (const f of findings.filter(x => x.kind === 'extra_columns' && x.stepId)) {
     const step = work.find(s => s.id === f.stepId);

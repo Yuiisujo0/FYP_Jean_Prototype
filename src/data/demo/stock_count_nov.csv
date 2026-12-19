@@ -1,0 +1,41 @@
+Item Code,Item Description,Category,Qty On Hand,Reorder Level,Unit Price (RM),Supplier,Location,Last Counted
+CT-1001,A4 Paper (500 sheets),Stationery,81,10,12.5,Syarikat Alat Tulis Maju,Kuching HQ,2026-11-07
+CT-1002,Blue Ballpoint Pen (box of 50),Stationery,85,10,18,Syarikat Alat Tulis Maju,Kuching HQ,2026-11-04
+CT-1003,Black Toner HP 26A,Printer Supplies,1,10,289,PrintPro Supplies,Kota Samarahan Store,2026-11-04
+CT-1004,Colour Toner Set Canon 045,Printer Supplies,116,10,610,PrintPro Supplies,Kota Samarahan Store,2026-11-02
+CT-1005,Stapler Heavy Duty,Stationery,62,5,35.9,Syarikat Alat Tulis Maju,Kota Samarahan Store,2026-11-01
+CT-1006,Staples No.10 (box),Stationery,108,10,2.2,Syarikat Alat Tulis Maju,Kota Samarahan Store,2026-11-04
+CT-1007,Lever Arch File,Stationery,1,20,6.8,Syarikat Alat Tulis Maju,Kota Samarahan Store,2026-11-01
+CT-1008,Whiteboard Marker (box of 12),Stationery,11,5,22,Syarikat Alat Tulis Maju,Kota Samarahan Store,2026-11-06
+CT-1009,Hand Sanitiser 500ml,Cleaning,13,10,9.9,BersihKlin Enterprise,Kuching HQ,2026-11-04
+CT-1010,Floor Cleaner 4L,Cleaning,14,5,24.5,BersihKlin Enterprise,Kuching HQ,2026-11-05
+CT-1011,Tissue Roll (pack of 10),Cleaning,80,10,15.8,BersihKlin Enterprise,Kota Samarahan Store,2026-11-06
+CT-1012,Garbage Bag Large (50 pcs),Cleaning,0,15,13.2,BersihKlin Enterprise,Kuching HQ,2026-11-02
+CT-1013,Mineral Water 1.5L (carton),Pantry,35,10,14,Kedai Runcit Pantri Hub,Kota Samarahan Store,2026-11-07
+CT-1014,3-in-1 Coffee (40 sachets),Pantry,15,15,21.5,Kedai Runcit Pantri Hub,Kuching HQ,2026-11-01
+CT-1015,Teh Tarik Sachet (30),Pantry,5,20,18.9,Kedai Runcit Pantri Hub,Kota Samarahan Store,2026-11-07
+CT-1016,Paper Cups (100 pcs),Pantry,93,10,8.5,Kedai Runcit Pantri Hub,Kuching HQ,2026-11-06
+CT-1017,USB Flash Drive 64GB,IT Accessories,47,5,29,TechMart Distributors,Kuching HQ,2026-11-04
+CT-1018,Wireless Mouse,IT Accessories,82,10,45,TechMart Distributors,Kota Samarahan Store,2026-11-07
+CT-1019,USB-C Charger 65W,IT Accessories,4,5,89,TechMart Distributors,Kuching HQ,2026-11-07
+CT-1020,HDMI Cable 2m,IT Accessories,29,20,19.9,TechMart Distributors,Kuching HQ,2026-11-05
+CT-1021,Keyboard (USB),IT Accessories,69,20,39,TechMart Distributors,Kuching HQ,2026-11-02
+CT-1022,Extension Socket 4-way,Electrical,,5,32,Elektrik Jaya Trading,Kuching HQ,2026-11-04
+CT-1023,LED Tube 18W,Electrical,70,5,11.5,Elektrik Jaya Trading,Kuching HQ,2026-11-01
+CT-1024,AA Battery (pack of 4),Electrical,74,10,9.6,Elektrik Jaya Trading,Kuching HQ,2026-11-03
+CT-1025,Safety Helmet,Safety,46,15,25,SafeGuard Industrial,Kota Samarahan Store,2026-11-04
+CT-1026,Reflective Vest,Safety,89,10,12,SafeGuard Industrial,Kota Samarahan Store,2026-11-03
+CT-1027,First Aid Kit,Safety,4,5,68,SafeGuard Industrial,Kuching HQ,2026-11-06
+CT-1028,Nitrile Gloves (box of 100),Safety,109,20,27.5,SafeGuard Industrial,Kota Samarahan Store,2026-11-02
+CT-1029,Packing Tape 48mm,Warehouse,38,5,3.8,PackRight Logistics,Kuching HQ,2026-11-03
+CT-1030,Bubble Wrap Roll 50m,Warehouse,73,10,42,PackRight Logistics,Kota Samarahan Store,2026-11-03
+CT-1031,Carton Box Medium,Warehouse,45,10,2.9,PackRight Logistics,Kuching HQ,2026-11-04
+CT-1032,Pallet Wrap Film,Warehouse,4,15,36,PackRight Logistics,Kota Samarahan Store,2026-11-06
+CT-1033,Label Printer Roll,Warehouse,19,15,15,PackRight Logistics,Kota Samarahan Store,2026-11-05
+CT-1034,Envelope DL (box of 500),Stationery,64,5,31,Syarikat Alat Tulis Maju,Kuching HQ,2026-11-01
+CT-1035,Sticky Notes 3x3 (12 pads),Stationery,68,15,14.5,Syarikat Alat Tulis Maju,Kuching HQ,2026-11-03
+CT-1036,Calculator Casio,Stationery,99,5,48,Syarikat Alat Tulis Maju,Kota Samarahan Store,2026-11-07
+CT-1037,Toilet Paper (pack of 10),Cleaning,3,10,16.9,BersihKlin Enterprise,Kuching HQ,2026-11-05
+CT-1038,Dishwashing Liquid 1L,Cleaning,78,15,7.2,BersihKlin Enterprise,Kuching HQ,2026-11-02
+CT-1039,Sugar 1kg,Pantry,31,15,3.1,Kedai Runcit Pantri Hub,Kuching HQ,2026-11-05
+CT-1040,Milo 1kg,Pantry,107,5,24.9,Kedai Runcit Pantri Hub,Kota Samarahan Store,2026-11-02

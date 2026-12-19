@@ -1,19 +1,23 @@
-import { AlertCircle, ArrowRight, Bot, Check, CheckCircle2, Database, Download, Info, LoaderCircle, Play, RotateCcw, Send, Workflow } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Check, CheckCircle2, Database, Download, FileClock, Info, LoaderCircle, Play, RotateCcw, Send, Workflow } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
+import { lookAlikes, sourceOf, type ChangeKind, type RowChange } from '../../lib/compareRuns';
 import { explainStep } from '../../lib/explain';
 import { useFirstShow } from '../../lib/motion';
 import { errorCount } from '../../lib/validate';
 import { downloadCsv } from './CheckPanel';
+import { ResultChart } from './ResultChart';
 import { ApproveBox, NeedsYourEye, ReviewTotals } from './ReviewPanel';
+import { useDatasets } from '../../state/useDatasets';
 import type { FlowEditor } from './useFlowEditor';
 
 const RESULT_ROWS = 50;
 const PREVIEW_ROWS = 5;
 
 /** Step types that only read and reshape data in this browser. A workflow made of these is safe to run without asking. */
-const SAFE_TYPES = new Set(['INPUT', 'READ_CSV', 'FILTER', 'TRANSFORM', 'OUTPUT']);
+// An email step is safe too: a run only fills in the emails, and nothing is sent even after approval (each opens as a draft).
+const SAFE_TYPES = new Set(['INPUT', 'READ_CSV', 'FILTER', 'TRANSFORM', 'EMAIL', 'OUTPUT']);
 export const runsWithoutSideEffects = (editor: FlowEditor) => editor.ordered.length > 0 && editor.ordered.every(s => SAFE_TYPES.has(s.type));
 
 /** Where a section stands: `done` shows a tick, `todo` asks for a decision, `ready` can be acted on, `wait` is not open yet. */
@@ -93,6 +97,72 @@ function RunFailed({ editor, request, onShowSteps }: { editor: FlowEditor; reque
   );
 }
 
+const KIND: Record<ChangeKind, string> = {
+  unchecked: 'Can’t check now', joined: 'New in the list', left: 'Left the list', changed: 'Changed', checked: 'Checked now',
+};
+const SHOWN_CHANGES = 8;
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const cell = (v: string) => v.trim() || 'blank';
+
+function ChangeLine({ c }: { c: RowChange }) {
+  const what = c.kind === 'unchecked' && !c.cells.length ? c.reason
+    : c.cells.map(x => `${x.column} ${cell(x.before)} → ${cell(x.after)}`).join(' · ');
+  return (
+    <li data-kind={c.kind}>
+      <span className="since__tag">{KIND[c.kind]}</span>
+      <b>{c.key}</b>
+      <span className="since__label">{c.label}</span>
+      <span className="since__what">{what}</span>
+    </li>
+  );
+}
+
+/** The same steps ran on another file after an approval: what is different from the approved result, row by row. */
+function SinceApproved({ editor }: { editor: FlowEditor }) {
+  const since = editor.sinceApproval;
+  if (!since) return null;
+  const { changes, counts, unchanged } = since.changes;
+  const order: ChangeKind[] = ['unchecked', 'joined', 'left', 'changed', 'checked'];
+  return (
+    <div className="since" role="region" aria-label="Since it was approved">
+      <p className="since__head">
+        <FileClock size={16} aria-hidden />
+        <span>
+          Since <b>{since.approval.approver}</b> approved it on {day(since.approval.approvedAt)}
+          {since.from && since.to && since.from !== since.to && <> · <em>{since.from}</em> → <em>{since.to}</em></>}
+        </span>
+      </p>
+      {changes.length ? (
+        <>
+          <p className="since__counts">
+            {order.filter(k => counts[k]).map(k => <span key={k} data-kind={k}>{counts[k]} {KIND[k].toLowerCase()}</span>)}
+            <span>{unchanged} the same</span>
+          </p>
+          <ul className="since__list">{changes.slice(0, SHOWN_CHANGES).map(c => <ChangeLine key={`${c.kind}-${c.key}`} c={c} />)}</ul>
+          {changes.length > SHOWN_CHANGES && <p className="check__hint">and {changes.length - SHOWN_CHANGES} more.</p>}
+        </>
+      ) : <p className="since__counts"><span>Nothing changed: the same {unchanged} {unchanged === 1 ? 'row' : 'rows'}.</span></p>}
+    </div>
+  );
+}
+
+/** Same steps, another file laid out the same way (next month's export): picked, it runs at once. */
+function OtherFile({ editor }: { editor: FlowEditor }) {
+  const { items } = useDatasets();
+  const current = sourceOf(editor.ordered);
+  const others = current && items ? lookAlikes(current, items) : [];
+  if (!others.length) return null;
+  return (
+    <label className="rv__other">
+      <span>Same steps on</span>
+      <select className="select" value="" onChange={e => e.target.value && editor.runOn(e.target.value, runsWithoutSideEffects(editor))}>
+        <option value="">another file…</option>
+        {others.map(n => <option key={n} value={n}>{n}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor; request: string; onRun: () => void; onShowSteps: () => void }) {
   const { result, running, runError, issues, preview, stale } = editor;
   const errors = errorCount(issues);
@@ -107,7 +177,9 @@ function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor
   if (result) {
     return (
       <>
+        <SinceApproved editor={editor} />
         <ReviewTotals editor={editor} />
+        <ResultChart result={result} />
         {result.columns.length > 0 && result.rows.length > 0 ? (
           <div className={`rv__table ${play ? 'is-playing' : ''}`}>
             <table className="check__table">
@@ -124,6 +196,7 @@ function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor
         <div className="rv__actions">
           {result.columns.length > 0 && <Button size="sm" icon={<Download size={15} />} onClick={() => downloadCsv(result, editor.name)}>Download CSV</Button>}
           <Button size="sm" variant={stale ? 'primary' : undefined} icon={<Play size={14} />} onClick={onRun}>Run again</Button>
+          <OtherFile editor={editor} />
         </div>
       </>
     );

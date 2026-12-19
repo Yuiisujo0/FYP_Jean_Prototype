@@ -11,6 +11,12 @@ import type { Step } from '../types';
 export interface DemoTurn {
   /** What the person types. */
   ask: string;
+  /**
+   * The AI's first plan, when the scene shows jwork catching a mistake in it. The demo runs it, checks it against the
+   * request with the real checks and repairs it with the real rules (src/lib/demoRun.ts `checkDemo`); `steps` must be
+   * what that repair gives (tests/demo-scenes.test.ts holds it to that).
+   */
+  draft?: Step[];
   /** jwork's one-line answer. */
   reply: string;
   steps: Step[];
@@ -41,10 +47,28 @@ const byQty = step('sort', 'TRANSFORM', 'Biggest first', { operation: 'sort by q
 const byCount = step('sort', 'TRANSFORM', 'Most first', { operation: 'sort by count desc' });
 
 const stock = read('inventory', 'Inventory');
+const count = read('stock_count', 'Stock count');
+const kuching = step('keep', 'FILTER', 'Under 5', { condition: 'Qty On Hand < 5' });
 const underFive = step('keep', 'FILTER', 'Under 5', { condition: 'stock < 5' });
 const stockCols = step('cols', 'TRANSFORM', 'Pick columns', { operation: 'select columns item, stock, supplier' });
 
 export const DEMO_SCENES: DemoScene[] = [
+  {
+    // The AI drops "Kuching HQ"; a rule puts it back. Two items have no count: they are shown, not lost.
+    label: 'Catches mistakes',
+    dataset: 'stock_count',
+    first: {
+      ask: 'Items under 5 in stock at Kuching HQ',
+      draft: [count, kuching, output],
+      reply: '4 items. 2 more have no count: check them.',
+      steps: [count, step('keep', 'FILTER', 'Under 5 at HQ', { condition: 'Qty On Hand < 5 and Location == "Kuching HQ"' }), output],
+    },
+    followUp: {
+      ask: 'Add the ones with no count',
+      reply: 'Added the 2 blank counts.',
+      steps: [count, step('keep', 'FILTER', 'Under 5 or blank', { condition: '(Qty On Hand < 5 or Qty On Hand is blank) and Location == "Kuching HQ"' }), output],
+    },
+  },
   {
     label: 'Top earners',
     dataset: 'staff_list',

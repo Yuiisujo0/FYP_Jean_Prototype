@@ -644,6 +644,66 @@ body:has(.editor__resize.is-dragging) * { cursor: var(--resize-cursor) !importan
 .rv__sec .check__hint { align-items: flex-start; }
 .rv__sec .check__hint > svg { flex-shrink: 0; margin-top: 3px; }
 .rv__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.rv__other { display: inline-flex; align-items: center; gap: 0.45rem; white-space: nowrap; font-size: 0.8125rem; color: var(--text-2); }
+.rv__other .select { height: 32px; font-size: 0.8125rem; padding-block: 0; }
+
+/* A grouped answer as bars (ResultChart): one hue, the value at the end, a bar opens its rows. */
+.chart { display: grid; gap: 0.5rem; margin: 0; }
+.chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; font-size: 0.8125rem; color: var(--text-2); }
+.chart figcaption b { color: var(--text); font-weight: 600; }
+.chart figcaption small { font-size: 0.75rem; color: var(--text-3); }
+.chart__bars { display: grid; margin: 0; padding: 0; list-style: none; }
+.chart__bar { position: relative; display: grid; grid-template-columns: minmax(5rem, 9rem) minmax(0, 1fr); gap: 0.75rem; align-items: center; width: 100%; min-height: 30px; padding: 0.2rem 0.4rem; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 0.8125rem; text-align: left; cursor: pointer; }
+.chart__bar:hover, .chart__bar:focus-visible { background: color-mix(in oklab, var(--accent) 7%, transparent); }
+.chart__bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chart__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.chart__track { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
+.chart__fill { flex: 0 0 auto; width: calc(var(--w) * (100% - 9rem)); min-width: 2px; height: 14px; border-radius: 0 4px 4px 0; background: var(--accent); transition: opacity 0.2s var(--ease), filter 0.2s var(--ease); transform-origin: left; animation: bar-in 0.5s var(--ease) both; }
+.chart__bar:hover .chart__fill { filter: brightness(1.12); }
+.chart.has-pick .chart__bar:not(.is-picked) .chart__fill { opacity: 0.35; }
+.chart__bar.is-picked .chart__name { color: var(--text); font-weight: 600; }
+.chart__value { font-variant-numeric: tabular-nums; font-weight: 600; }
+.chart__flag { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+.chart__tip { position: absolute; left: 9.5rem; bottom: calc(100% - 2px); z-index: 2; padding: 0.3rem 0.55rem; border-radius: 6px; background: var(--text); color: var(--surface); font-size: 0.75rem; white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(3px); transition: opacity 0.12s, transform 0.12s; }
+.chart__bar:hover .chart__tip, .chart__bar:focus-visible .chart__tip { opacity: 1; transform: none; }
+.chart__foot { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0; font-size: 0.75rem; color: var(--text-3); }
+.chart__behind { display: grid; gap: 0.5rem; padding: 0.75rem 0.85rem; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); animation: rise 0.25s var(--ease); }
+.chart__behind-head { display: flex; align-items: baseline; gap: 0.5rem; margin: 0; font-size: 0.8125rem; color: var(--text-2); }
+.chart__behind-head b { color: var(--text); }
+.chart__close { margin-left: auto; display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
+.chart__close:hover { background: var(--surface); color: var(--text); }
+.chart__flagged { display: grid; gap: 0.3rem; margin: 0; padding: 0.5rem 0.65rem; list-style: none; border-radius: 6px; background: var(--warn-soft); font-size: 0.8125rem; }
+.chart__flagged li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; color: var(--text); }
+.chart__flagged svg { color: var(--warn); }
+.chart__why { color: var(--warn); }
+.chart__rows { overflow-x: auto; }
+@keyframes bar-in { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .chart__fill { animation: none; } }
+@media (max-width: 640px) {
+  .chart__bar { grid-template-columns: minmax(4rem, 6rem) minmax(0, 1fr); gap: 0.5rem; }
+  .chart__fill { width: calc(var(--w) * (100% - 7rem)); }
+  .chart__tip { display: none; }
+}
+
+/* The same steps on another file: what differs from the approved result, row by row. */
+.since { display: grid; gap: 0.55rem; padding: 0.8rem 0.95rem; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--r-sm); background: var(--surface); }
+.since__head { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0; font-size: 0.875rem; }
+.since__head svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.since__head em { font-style: normal; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; }
+.since__counts { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; margin: 0; font-size: 0.8125rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.since__counts [data-kind='unchecked'] { color: var(--warn); font-weight: 600; }
+.since__list { display: grid; margin: 0; padding: 0; list-style: none; font-size: 0.8125rem; }
+.since__list li { display: grid; grid-template-columns: 8.5rem 5.5rem minmax(0, 1fr) minmax(0, 1.3fr); gap: 0.6rem; align-items: baseline; padding: 0.4rem 0; border-top: 1px solid var(--border); }
+.since__list b { font-variant-numeric: tabular-nums; }
+.since__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.since__what { font-variant-numeric: tabular-nums; }
+.since__tag { justify-self: start; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--surface-2); color: var(--text-2); }
+.since__list [data-kind='unchecked'] .since__tag { background: var(--warn-soft); color: var(--warn); }
+.since__list [data-kind='joined'] .since__tag { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 640px) {
+  .since__list li { grid-template-columns: auto 1fr; gap: 0.15rem 0.6rem; }
+  .since__label, .since__what { grid-column: 1 / -1; }
+}
 .rv__problem { display: flex; gap: 0.7rem; padding: 0.9rem 1rem; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger); }
 .rv__problem svg { flex-shrink: 0; margin-top: 2px; }
 .rv__problem div { display: grid; gap: 0.4rem; }
@@ -817,3 +877,22 @@ body:has(.logs.is-side.is-dragging), body:has(.logs.is-side.is-dragging) * { cur
 .dockzones__zone.is-bottom { left: calc(22% + 20px); right: calc(22% + 20px); bottom: 10px; height: 40%; }
 .dockzones__zone.is-hot { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 85%, transparent); }
 body:has(.dockzones), body:has(.dockzones) * { cursor: grabbing !important; user-select: none; }
+
+/* Email each person: before approval, the first email as it will read; after, one draft per person. */
+.mail__preview { display: grid; gap: 0.4rem; }
+.mail__preview details { font-size: 0.8125rem; color: var(--text-2); }
+.mail__preview summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.mail__msg { margin: 0.5rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.75rem; }
+.mail__msg dt { color: var(--text-3); }
+.mail__msg dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.mail__body { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; border-left: 2px solid var(--border); white-space: pre-wrap; color: var(--text); line-height: 1.5; }
+.mail__count { margin-left: 0.4rem; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.mail > .btn--primary { justify-self: start; }
+.mail__list { margin: 0; padding: 0; list-style: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.mail__list li { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; }
+.mail__list li + li { border-top: 1px solid var(--border); }
+.mail__who { flex: 1; min-width: 0; display: grid; }
+.mail__who b { font-size: 0.8125rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail__who small { font-size: 0.75rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail__list li.is-opened .mail__who b { color: var(--text-3); }
+.mail__list li.is-opened .btn { color: var(--ok); }

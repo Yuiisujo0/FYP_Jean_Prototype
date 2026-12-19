@@ -7,7 +7,8 @@ import { carryOut, runFlow } from '../../lib/engine';
 import { refineFlow } from '../../lib/api';
 import { datasetBriefs } from '../../lib/library';
 import { describeChanges, NO_CHANGE, reconcile } from '../../lib/refine';
-import { approve, assumptionsFor, emptyDecisions, reviewGate, tableHash, workflowHash, workflowKey, type ReviewDecisions } from '../../lib/review';
+import { approve, assumptionsFor, emptyDecisions, methodHash, reviewGate, tableHash, workflowHash, workflowKey, type ReviewDecisions } from '../../lib/review';
+import { compareRuns, sinceRecord, sourceOf } from '../../lib/compareRuns';
 import { actContext, runContext } from '../../lib/runContext';
 import { opinionFor, secondOpinionException } from '../../lib/secondOpinion';
 import { errorCount, validateWorkflow } from '../../lib/validate';
@@ -33,10 +34,13 @@ const toNode = (step: Step, index: number): StepNode => ({
 });
 const toEdge = (e: FlowEdge): Edge => ({ id: e.id, source: e.source, target: e.target });
 
-/** The result once its actions are made: nothing is pending any more, and each step says what it did. */
+/**
+ * The result once its actions are made: no save is pending any more, and each step says what it did. The emails stay,
+ * because the person opens and sends them one by one after approval.
+ */
 const afterActions = (r: RunResult, done: { stepId: string; message: string }[]): RunResult => {
   const said = new Map(done.map(d => [d.stepId, d.message]));
-  return { ...r, actions: [], trace: r.trace.map(t => (said.has(t.stepId) ? { ...t, message: said.get(t.stepId)! } : t)) };
+  return { ...r, actions: (r.actions ?? []).filter(a => a.kind === 'email'), trace: r.trace.map(t => (said.has(t.stepId) ? { ...t, message: said.get(t.stepId)! } : t)) };
 };
 
 /** What we compare to decide whether anything worth saving has changed (selection and measurements are ignored). */
@@ -240,11 +244,42 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
   }, [result]);
   const approvalForResult = approval && approvalCurrent && resultHash && approval.outputHash === resultHash ? approval : null;
 
+  // The same steps on another file (next month's export): the approval still says what was approved, so the result on
+  // screen can be compared with it row by row.
+  const [sameMethod, setSameMethod] = useState(false);
+  useEffect(() => {
+    if (!approval?.methodHash) { setSameMethod(false); return; }
+    let live = true;
+    void methodHash(ordered).then(h => { if (live) setSameMethod(h === approval.methodHash); });
+    return () => { live = false; };
+    // `ordered` is read when its key changes
+  }, [approval, currentKey]);
+  const sinceApproval = useMemo(() => {
+    if (!result || !approval?.snapshot || !sameMethod || approvalForResult || stale || !resultHash) return null;
+    const changes = compareRuns(approval.snapshot, result);
+    return changes ? { approval, changes, from: approval.snapshot.source, to: sourceOf(ordered) } : null;
+  }, [result, approval, sameMethod, approvalForResult, stale, resultHash, ordered]);
+
+  // Run the same steps on another file: the read step points at it, then it runs once the change is in.
+  const runNext = useRef(false);
+  const runOn = useCallback((file: string, andRun = true) => {
+    const read = steps.filter(s => s.type === 'READ_CSV');
+    if (read.length !== 1) return;
+    patchStep(read[0].id, { config: { ...read[0].config, file } });
+    runNext.current = andRun;
+  }, [steps, patchStep]);
+  useEffect(() => {
+    if (!runNext.current) return;
+    runNext.current = false;
+    void run();
+  }, [currentKey, run]);
+
   const secondOpinion = opinionFor(flow.secondOpinion, ordered);
 
   const approveResult = useCallback(async (approver: string) => {
     if (!result || !ran || stale) throw new Error('Run the workflow again first.');
-    const record = await approve(ran.steps, result, assumptions, decisions, approver);
+    const since = sinceApproval ? sinceRecord(sinceApproval.approval, sinceApproval.changes) : null;
+    const record = await approve(ran.steps, result, assumptions, decisions, approver, Date.now(), since);
     save({ approval: record });
     // Approval is what lets the workflow act.
     if (result.actions?.length) {
@@ -258,7 +293,7 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
       setRuns(r => ({ ...r, ...Object.fromEntries(done.map(d => [d.stepId, { state: 'complete' as const, message: d.message }])) }));
     }
     return record;
-  }, [result, ran, stale, assumptions, decisions, save]);
+  }, [result, ran, stale, assumptions, decisions, save, sinceApproval]);
 
   /** The Excel report of the result on screen: result, review and method. Marked as a draft unless approved. */
   const reportBytes = useCallback(() => {
@@ -266,8 +301,9 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
     return buildReport({
       flowName: name, request: flow.description, steps: ran.steps, result, assumptions, decisions,
       approval: approvalForResult, checks: flow.checks ?? [], secondOpinion, madeAt: new Date(),
+      since: approvalForResult?.since ?? (sinceApproval ? sinceRecord(sinceApproval.approval, sinceApproval.changes) : null),
     });
-  }, [result, ran, name, flow.description, flow.checks, secondOpinion, assumptions, decisions, approvalForResult]);
+  }, [result, ran, name, flow.description, flow.checks, secondOpinion, assumptions, decisions, approvalForResult, sinceApproval]);
 
   /* ---------- Natural-language edit ---------- */
   const refine = useCallback(async (text: string): Promise<{ text: string; ok: boolean }> => {
@@ -300,7 +336,7 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
     runs, running, result, runError, run, clearRun,
     refine, refining,
     stale, assumptions, decisions, gate, acceptException, reopenException, confirmAssumption,
-    approval, approvalCurrent, approvalForResult, approveResult, reportBytes, checks: flow.checks ?? [], secondOpinion,
+    approval, approvalCurrent, approvalForResult, approveResult, reportBytes, sameMethod, sinceApproval, runOn, checks: flow.checks ?? [], secondOpinion,
     pendingActions: result?.actions ?? [],
   };
 }

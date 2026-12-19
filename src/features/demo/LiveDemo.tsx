@@ -1,14 +1,15 @@
-import { ArrowRight, ArrowUp, Pause, Play, Sparkles } from 'lucide-react';
+import { ArrowRight, ArrowUp, Pause, Play, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LogoMark } from '../../components/Logo';
 import { NodeIcon } from '../../components/NodeIcon';
 import { DEMO_SCENES, type DemoScene } from '../../data/demoScenes';
 import { categoryOf } from '../../data/nodeKinds';
+import stockCount from '../../data/demo/stock_count_dec.csv?raw';
 import inventory from '../../data/samples/inventory.csv?raw';
 import salesOrders from '../../data/samples/sales_orders.csv?raw';
 import staffList from '../../data/samples/staff_list.csv?raw';
-import { runDemo } from '../../lib/demoRun';
+import { checkDemo, runDemo } from '../../lib/demoRun';
 import { plural } from '../../lib/format';
 import { reducedMotion } from '../../lib/motion';
 import type { RunResult, Step } from '../../types';
@@ -22,11 +23,12 @@ import './LiveDemo.css';
  * in a hidden tab), can be paused, and with reduced motion simply shows each example finished.
  */
 
-const CSV: Record<string, string> = { staff_list: staffList, sales_orders: salesOrders, inventory };
+const CSV: Record<string, string> = { staff_list: staffList, sales_orders: salesOrders, inventory, stock_count: stockCount };
 const MAX_COLS = 4;
 const MAX_ROWS = 5;
 
-interface Message { from: 'you' | 'jwork'; text: string; key: string }
+/** `check`: what jwork caught in the AI's first plan and fixed by rule, before anything ran. */
+interface Message { from: 'you' | 'jwork' | 'check'; text: string; key: string }
 interface View {
   typed: string;
   messages: Message[];
@@ -40,13 +42,18 @@ interface View {
 
 const EMPTY: View = { typed: '', messages: [], thinking: false, steps: [], shown: 0, result: null, ran: 0, fresh: new Set() };
 
+const caughtText = (caught: string) => `Caught: ${caught} Fixed it by rule, no AI needed.`;
+
 /** The finished state of a scene: both messages answered and the follow-up's workflow and result showing. */
 async function finished(scene: DemoScene): Promise<View> {
   const result = await runDemo(scene.followUp.steps, CSV);
+  const check = scene.first.draft ? await checkDemo(scene.first.ask, scene.first.draft, CSV) : null;
   return {
     ...EMPTY,
     messages: [
-      { from: 'you', text: scene.first.ask, key: 'a1' }, { from: 'jwork', text: scene.first.reply, key: 'r1' },
+      { from: 'you', text: scene.first.ask, key: 'a1' },
+      ...(check?.caught ? [{ from: 'check' as const, text: caughtText(check.caught), key: 'c1' }] : []),
+      { from: 'jwork', text: scene.first.reply, key: 'r1' },
       { from: 'you', text: scene.followUp.ask, key: 'a2' }, { from: 'jwork', text: scene.followUp.reply, key: 'r2' },
     ],
     steps: scene.followUp.steps, shown: scene.followUp.steps.length, result, ran: scene.followUp.steps.length,
@@ -116,18 +123,35 @@ export function LiveDemo() {
 
     const play = async (index: number) => {
       const s = DEMO_SCENES[index];
-      const [first, second] = await Promise.all([runDemo(s.first.steps, CSV), runDemo(s.followUp.steps, CSV)]);
+      const [first, second, check] = await Promise.all([
+        runDemo(s.first.steps, CSV), runDemo(s.followUp.steps, CSV), s.first.draft ? checkDemo(s.first.ask, s.first.draft, CSV) : null,
+      ]);
       set(() => EMPTY);
       await wait(500);
 
       await type(s.first.ask);
       await send(s.first.ask, 'a1');
-      answer(s.first.reply, 'r1');
-      set(v => ({ ...v, steps: s.first.steps, result: first }));
-      for (let i = 1; i <= s.first.steps.length; i++) { set(v => ({ ...v, shown: i })); await wait(300); }
+      if (s.first.draft && check?.caught) {
+        // The AI's first plan builds, jwork checks it against the request, and the step it fixes lights up.
+        const draft = s.first.draft;
+        set(v => ({ ...v, thinking: false, steps: draft, result: null }));
+        for (let i = 1; i <= draft.length; i++) { set(v => ({ ...v, shown: i })); await wait(300); }
+        set(v => ({ ...v, thinking: true }));
+        await wait(1100);
+        const before = new Map(draft.map(st => [st.id, JSON.stringify(st.config)]));
+        const fixed = new Set(s.first.steps.filter(st => before.get(st.id) !== JSON.stringify(st.config)).map(st => st.id));
+        set(v => ({ ...v, thinking: false, messages: [...v.messages, { from: 'check', text: caughtText(check.caught), key: 'c1' }], steps: s.first.steps, shown: s.first.steps.length, fresh: fixed }));
+        await wait(1800);
+        set(v => ({ ...v, fresh: new Set(), result: first }));
+      } else {
+        answer(s.first.reply, 'r1');
+        set(v => ({ ...v, steps: s.first.steps, result: first }));
+        for (let i = 1; i <= s.first.steps.length; i++) { set(v => ({ ...v, shown: i })); await wait(300); }
+      }
       await wait(250);
       for (let i = 1; i <= s.first.steps.length; i++) { set(v => ({ ...v, ran: i })); await wait(260); }
-      await wait(2600);
+      if (s.first.draft && check?.caught) answer(s.first.reply, 'r1');
+      await wait(first.register?.flagged ? 4200 : 2600);
 
       await type(s.followUp.ask);
       await send(s.followUp.ask, 'a2');
@@ -213,8 +237,8 @@ function Chat({ view }: { view: View }) {
       <div className="demo-chat__head"><Sparkles size={16} aria-hidden /> Ask jwork</div>
       <div className="demo-chat__list" ref={list} aria-live="polite">
         {view.messages.map(m => (
-          m.from === 'you'
-            ? <p key={m.key} className="demo-msg demo-msg--you">{m.text}</p>
+          m.from === 'you' ? <p key={m.key} className="demo-msg demo-msg--you">{m.text}</p>
+            : m.from === 'check' ? <p key={m.key} className="demo-msg demo-msg--check"><ShieldCheck size={18} aria-hidden /> <span>{m.text}</span></p>
             : <p key={m.key} className="demo-msg demo-msg--jwork"><LogoMark size={20} /> <span>{m.text}</span></p>
         ))}
         {view.thinking && <p className="demo-msg demo-msg--jwork demo-msg--thinking" aria-label="Working"><LogoMark size={20} /> <span className="demo-dots"><i /><i /><i /></span></p>}
@@ -223,6 +247,27 @@ function Chat({ view }: { view: View }) {
         <span className="demo-chat__text">{view.typed || <em>Describe the list or total you need</em>}{view.typed && <i className="demo-caret" />}</span>
         <span className="demo-chat__send"><ArrowUp size={16} /></span>
       </div>
+    </div>
+  );
+}
+
+const MAX_FLAGGED = 3;
+
+/** The rows the run could not check (a blank count): named, with why, instead of quietly left out. */
+function Unchecked({ result }: { result: RunResult }) {
+  const flagged = result.register?.rows.filter(x => x.status === 'flagged') ?? [];
+  const input = result.input;
+  if (!flagged.length || !input) return null;
+  const [a, b] = input.columns;
+  return (
+    <div className="demo-flag" role="note">
+      <b><TriangleAlert size={15} aria-hidden /> {plural(flagged.length, 'row')} could not be checked</b>
+      <ul>
+        {flagged.slice(0, MAX_FLAGGED).map(f => {
+          const row = input.rows[f.row - 1] ?? {};
+          return <li key={f.row}><span>{[row[a], row[b]].filter(Boolean).join(' · ')}</span><em>{(f.reason ?? '').split(', so')[0]}</em></li>;
+        })}
+      </ul>
     </div>
   );
 }
@@ -271,6 +316,7 @@ function Result({ view }: { view: View }) {
         </tbody>
       </table>
       {r.rows.length > MAX_ROWS && <p className="demo-result__more">and {r.rows.length - MAX_ROWS} more</p>}
+      <Unchecked result={r} />
     </div>
   );
 }

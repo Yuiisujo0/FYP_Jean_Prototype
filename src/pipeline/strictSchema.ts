@@ -22,6 +22,8 @@ export function transformPattern(datasets: DatasetBrief[]): string {
   const ops = [
     `select columns ${list}`, `drop columns ${list}`, `rename ${name} to ${name}`, `sort by ${name}( asc| desc)?`, 'limit [0-9]+',
     `remove duplicates( by ${list})?`, `group by ${list}: ${agg}(, ${agg})*`, `summarise: ${agg}(, ${agg})*`, `join ${name} on ${name}`,
+    // A calculated column: a new name, then arithmetic on names and numbers, or days since / until / between dates.
+    `add column [A-Za-z_][A-Za-z0-9_ ]{0,40} = (days (since|until) ${name}|days between ${name} and ${name}|[(]?(${name}|[0-9.]+)( ?[-+*/] ?[(]?(${name}|[0-9.]+)[)]?)*[)]?)`,
   ];
   return `^(${ops.join('|')})$`;
 }

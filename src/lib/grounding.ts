@@ -24,6 +24,7 @@
  *   added_not       the filter leaves out a value the request asks for, and the request has no "not" / "except" at all;
  *   missing_drop    the request says "without the X and Y columns", and no step drops them;
  *   limit_before_sort  "the 5 highest" written as limit 5, then sort: the limit keeps the first rows in file order.
+ *   wrong_bound     "fewer than 5" written as <= 5, "at least 10" as > 10: the row exactly at the limit goes the wrong way.
  *
  * Privacy: a finding quotes only words the user typed themselves, plus column names and the engine's own words. It never
  * contains a cell value the user did not already write in the request. Whether a word occurs in a column is stated
@@ -32,10 +33,11 @@
  * These are hints that something may be wrong, not proof: the user's request is the only authority on what they meant.
  */
 import type { Step } from '../types';
+import { readDate, readPeriod } from './dates.ts';
 import { conditionComparisons, mixesAndOr } from './engine.ts';
 
 export type GroundingKind = 'unused_value' | 'wrong_column' | 'invented_value' | 'no_sort' | 'mixed_logic' | 'wrong_dataset' | 'missing_join' | 'unused_number' | 'lost_not'
-  | 'yes_no_value' | 'extra_columns' | 'wrong_sort' | 'extra_count' | 'wrong_aggregate' | 'missing_select' | 'bare_column' | 'added_not' | 'missing_drop' | 'limit_before_sort';
+  | 'yes_no_value' | 'extra_columns' | 'wrong_sort' | 'extra_count' | 'wrong_aggregate' | 'missing_select' | 'bare_column' | 'added_not' | 'missing_drop' | 'limit_before_sort' | 'wrong_bound';
 
 export interface Finding {
   kind: GroundingKind;
@@ -140,7 +142,8 @@ const forms = (w: string): string[] => {
 export function groundingFindings(request: string, steps: Step[], input: { columns: string[]; rows: Record<string, string>[] } | undefined, datasets: DatasetOutline[] = [], resultRows?: number): Finding[] {
   const out: Finding[] = [];
   const asked = ` ${norm(request)} `;
-  const mentions = (n: string) => n !== '' && asked.includes(` ${n} `);
+  // "keyboards" in the request names the value Keyboard: a plural ending counts as a mention.
+  const mentions = (n: string) => n !== '' && (asked.includes(` ${n} `) || asked.includes(` ${n}s `) || asked.includes(` ${n}es `));
   const filters = steps.filter(s => s.type === 'FILTER');
 
   for (const f of filters) {
@@ -151,7 +154,15 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
 
   // A number the request names that no step uses: "attendance under 70" became a filter on the course alone.
   const stepText = ` ${steps.map(st => Object.values(st.config).join(' ')).join(' ')} `;
-  for (const n of new Set(request.match(/(?<![\w.,])\d+(?:\.\d+)?(?![\w.,%]?\w)/g) ?? [])) {
+  // A date in the request ("before 1 February 2026", "in March 2026") is one value, not loose numbers: it counts as used
+  // when a step has the same date or month in any way of writing it (2026-02-01, 1/2/2026, 2026-03, March 2026).
+  const { text: undated, dates } = takeDates(request);
+  const stepDays = datesIn(stepText);
+  for (const d of dates) {
+    const used = d.kind === 'day' ? stepDays.days.has(d.from) : stepDays.months.has(d.from) || [...stepDays.days].some(x => x >= d.from && x <= d.to);
+    if (!used) out.push({ kind: 'unused_number', value: d.words, text: `Your request mentions ${d.words}, but no step uses it.` });
+  }
+  for (const n of new Set(undated.match(/(?<![\w.,])\d+(?:\.\d+)?(?![\w.,%]?\w)/g) ?? [])) {
     if (!new RegExp(`(?<![\\w.])${n.replace('.', '\\.')}(?![\\w])`).test(stepText)) {
       out.push({ kind: 'unused_number', value: n, text: `Your request mentions ${n}, but no step uses it.` });
     }
@@ -337,6 +348,15 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
     }
   }
 
+  // 15. "fewer than 5" written as <= 5, "at least 10" as > 10: the request's own words say which side of the limit a row
+  // exactly at it belongs on. Said only when the request uses that number with one kind of limit.
+  for (const c of comparisons) {
+    if (!['<', '<=', '>', '>='].includes(c.op) || !isNumeric(c.literal)) continue;
+    const want = askedBound(request, c.literal);
+    if (!want || want.op === c.op) continue;
+    out.push({ kind: 'wrong_bound', stepId: c.stepId, column: c.column, value: c.literal, other: want.op, text: `Your request says “${want.words}”, but the filter compares ${c.column} ${c.op} ${c.literal}, ${want.op[0] === c.op[0] ? `so a row with exactly ${c.literal} goes the wrong way` : `which keeps the other side of ${c.literal}`}.` });
+  }
+
   // 12. A filter that is only a column name ("city"): it means yes for a yes/no column (the engine reads it so), and
   // nothing for any other column.
   for (const f of filters) {
@@ -347,6 +367,57 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
     }
   }
   return out;
+}
+
+const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const DATE_PHRASES = [
+  `\\b\\d{4}-\\d{1,2}-\\d{1,2}\\b`, `\\b\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{4}\\b`,
+  `\\b\\d{1,2}(?:st|nd|rd|th)?[\\s-]+${MONTH}\\.?,?[\\s-]+\\d{4}\\b`, `\\b${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`,
+  `\\b${MONTH}\\.?,?\\s+\\d{4}\\b`, `\\b\\d{4}-\\d{1,2}\\b`,
+];
+/** The dates and months a text names, each with its first and last day, and the text with them blanked out. */
+function takeDates(text: string): { text: string; dates: { words: string; kind: 'day' | 'month'; from: number; to: number }[] } {
+  const dates: { words: string; kind: 'day' | 'month'; from: number; to: number }[] = [];
+  let rest = text;
+  for (const p of DATE_PHRASES) {
+    rest = rest.replace(new RegExp(p, 'gi'), m => {
+      const day = readDate(m);
+      const month = day ? null : readPeriod(m, 0);
+      if (day) dates.push({ words: m, kind: 'day', from: day.day, to: day.day });
+      else if (month) dates.push({ words: m, kind: 'month', from: month.from, to: month.to });
+      else return m;
+      return ' '.repeat(m.length);
+    });
+  }
+  return { text: rest, dates };
+}
+/** Every day and month a step's text names, in any way of writing it. */
+function datesIn(text: string): { days: Set<number>; months: Set<number> } {
+  const found = takeDates(text).dates;
+  return { days: new Set(found.filter(d => d.kind === 'day').map(d => d.from)), months: new Set(found.filter(d => d.kind === 'month').map(d => d.from)) };
+}
+
+const NUM_BEFORE = String.raw`(?:rm|\$|usd|myr)?\s*`;
+/** Phrases that set a limit, longest first: "no more than 5" must not be read as "more than 5". */
+const BOUNDS: { op: string; before?: string; after?: string }[] = [
+  { op: '<=', before: 'at most|no more than|not more than|up to|a maximum of|maximum of|maximum' , after: 'or fewer|or less|or below|or under' },
+  { op: '>=', before: 'at least|no less than|not less than|no fewer than|a minimum of|minimum of|minimum', after: 'or more|or above|or over|or greater|or higher' },
+  { op: '<', before: 'fewer than|less than|under|below|lower than|smaller than|beneath' },
+  { op: '>', before: 'more than|over|above|greater than|higher than|exceeding|exceeds|exceed|bigger than|larger than' },
+];
+/** The one kind of limit the request puts on the number `n` ("fewer than 5" → <), or null when it says none or several. */
+function askedBound(request: string, n: string): { op: string; words: string } | null {
+  let text = ` ${request.toLowerCase()} `;   // same length as the request, so a match can be quoted as the user wrote it
+  const num = `${NUM_BEFORE}${n.replace('.', '\\.')}(?![\\d.])`;
+  const found: { op: string; words: string }[] = [];
+  for (const b of BOUNDS) {
+    const parts = [b.before && `\\b(?:${b.before})\\s+${num}`, b.after && `(?<![\\d.])${num}\\s+(?:${b.after})\\b`].filter(Boolean).join('|');
+    const re = new RegExp(parts, 'g');
+    for (const m of text.matchAll(re)) found.push({ op: b.op, words: ` ${request} `.slice(m.index, m.index + m[0].length).trim() });
+    text = text.replace(re, m => ' '.repeat(m.length));   // so a shorter phrase inside it is not counted again
+  }
+  const ops = new Set(found.map(f => f.op));
+  return ops.size === 1 ? found[0] : null;
 }
 
 /** Other ways a request says to leave rows out ("leaving out the cancelled ones"): added_not stays quiet when any is there. */

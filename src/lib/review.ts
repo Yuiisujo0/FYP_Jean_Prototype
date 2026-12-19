@@ -11,8 +11,14 @@
  *
  * Pure functions apart from hashing (Web Crypto, available in browsers and in Node), tested in tests/review.test.ts.
  */
-import type { ApprovalRecord, RunException, RunResult, Step } from '../types';
+import type { ApprovalRecord, RunException, RunResult, SinceRecord, Step } from '../types';
+import { expressionColumns } from './calc.ts';
+import { methodKey, readSince, readSnapshot, snapshotOf, sourceOf } from './compareRuns.ts';
+import { dayNumber, longDate, readDate } from './dates.ts';
 import { conditionColumns, describeCondition, mixesAndOr, parseTransform } from './engine.ts';
+
+/** Words that make a step's answer depend on the day it runs. */
+const RELATIVE = /\b(today|yesterday|tomorrow|ago|days since|days until|(this|last|next|previous) (week|month|year))\b/i;
 
 export interface Assumption {
   /** Stable for the same workflow, so a confirmation can be kept while nothing changes. */
@@ -44,13 +50,32 @@ export function assumptionsFor(steps: Step[], result: RunResult): Assumption[] {
   const traced = new Map(result.trace.map(t => [t.stepId, t]));
 
   let sorted = false;
+  // Dates: what "today" was, once, and any column whose dates were read day first (3/4/2026 as 3 April), once each.
+  const today = result.today ? dayNumber(result.today) : null;
+  let todaySaid = false;
+  const dayFirstSaid = new Set<string>();
+  const datesOf = (step: Step, text: string, columns: string[]) => {
+    if (!todaySaid && today !== null && RELATIVE.test(text)) {
+      todaySaid = true;
+      add(step, 'today', `“Today” is ${longDate(today)}, the day this ran. Run it on another day and the answer can change.`);
+    }
+    for (const col of columns) {
+      if (dayFirstSaid.has(col)) continue;
+      const odd = result.input?.rows.find(r => readDate(r[col] ?? '')?.dayFirst)?.[col];
+      if (!odd) continue;
+      dayFirstSaid.add(col);
+      add(step, `dayfirst:${col}`, `Dates in ${col} such as ${odd} are read day first (${longDate(readDate(odd)!.day)}).`);
+    }
+  };
   for (const step of steps) {
     const t = traced.get(step.id);
     if (!t) continue;   // the step did not run (the run stopped before it)
     const c = step.config ?? {};
     switch (step.type) {
       case 'READ_CSV':
-        add(step, 'source', `The data is the dataset ${result.input?.name ?? `“${c.file}”`} (${t.rowsOut} ${t.rowsOut === 1 ? 'row' : 'rows'}).`);
+        add(step, 'source', result.input?.from
+          ? `The data is the table ${result.input.name} in ${result.input.from} (${t.rowsOut} ${t.rowsOut === 1 ? 'row' : 'rows'}), as it was when this ran. Run it again later and the rows can be different.`
+          : `The data is the dataset ${result.input?.name ?? `“${c.file}”`} (${t.rowsOut} ${t.rowsOut === 1 ? 'row' : 'rows'}).`);
         break;
       case 'HTTP_REQUEST':
         add(step, 'source', `The data comes from ${c.url}.`);
@@ -66,6 +91,7 @@ export function assumptionsFor(steps: Step[], result: RunResult): Assumption[] {
           if (written !== column) add(step, `column:${column}`, `“${written}” means the column “${column}”.`);
         }
         if (mixesAndOr(condition)) add(step, 'and-or', '“and” is applied before “or” in this condition, as written.');
+        datesOf(step, condition, conditionColumns(condition, t.columnsIn).map(x => x.column));
         break;
       }
       case 'TRANSFORM': {
@@ -79,6 +105,9 @@ export function assumptionsFor(steps: Step[], result: RunResult): Assumption[] {
           add(step, 'limit', `Only the first ${op.n} rows${sorted ? ', in the sorted order,' : ''} are kept.`);
         } else if (op.kind === 'sort') {
           sorted = true;
+          datesOf(step, '', t.columnsIn.filter(col => col.toLowerCase() === op.column.toLowerCase()));
+        } else if (op.kind === 'calc') {
+          datesOf(step, op.expression, expressionColumns(op.expression, t.columnsIn));
         } else if (op.kind === 'dedupe') {
           add(step, 'dedupe', `Rows count as repeats when ${op.by.length ? op.by.join(' and ') : 'every column'} match (capitals and spaces ignored); only the first copy is kept.`);
         } else if (op.kind === 'group') {
@@ -88,6 +117,12 @@ export function assumptionsFor(steps: Step[], result: RunResult): Assumption[] {
         } else if (op.kind === 'join') {
           add(step, 'join', `Each row is matched to the first row of ${op.dataset} with the same ${op.left}${op.right !== op.left ? ` / ${op.right}` : ''} (capitals and spaces ignored).`);
         }
+        break;
+      }
+      case 'EMAIL': {
+        const planned = result.actions?.find(a => a.kind === 'email' && a.stepId === step.id);
+        const n = planned && planned.kind === 'email' ? planned.messages.length : null;
+        add(step, 'email', `${n === null ? 'One email' : `${n} ${n === 1 ? 'email' : 'emails'}, one`} for each person in the result, to the address in “${c.to}”. Each opens as a draft after approval, and you send it yourself.`);
         break;
       }
       case 'DATABASE':
@@ -135,16 +170,21 @@ export const workflowKey = (steps: Pick<Step, 'type' | 'config'>[]) =>
 
 export const workflowHash = (steps: Pick<Step, 'type' | 'config'>[]) => sha256(workflowKey(steps));
 
+/** The workflow without the file it reads: an approval of it still describes the same method run on a newer file. */
+export const methodHash = (steps: Pick<Step, 'type' | 'config'>[]) => sha256(methodKey(steps));
+
 export const tableHash = (t: { columns: string[]; rows: Record<string, string>[] }) =>
   sha256(JSON.stringify([t.columns, t.rows.map(r => t.columns.map(c => r[c] ?? ''))]));
 
 /** Builds the approval record. Throws if the gate is closed, so an approval can never skip the review. */
 export async function approve(
   steps: Step[], result: RunResult, assumptions: Assumption[], decisions: ReviewDecisions, approver: string, now = Date.now(),
+  since: SinceRecord | null = null,
 ): Promise<ApprovalRecord> {
   const gate = reviewGate(result, assumptions, decisions);
   if (!gate.canApprove) throw new Error(`This result cannot be approved yet. ${gate.blockers.join(' ')}`);
   const reg = result.register;
+  const snap = snapshotOf(result, sourceOf(steps));
   return {
     approvedAt: now,
     approver: approver.trim() || 'Unnamed reviewer',
@@ -159,6 +199,9 @@ export async function approve(
       .map(e => ({ exceptionId: e.id, message: e.message, note: (decisions.accepted[e.id] ?? '').trim() })),
     warnings: result.exceptions.filter(e => e.severity === 'warning').map(e => e.message),
     assumptions: assumptions.map(a => a.text),
+    methodHash: await methodHash(steps),
+    ...(snap ? { snapshot: snap } : {}),
+    ...(since ? { since } : {}),
   };
 }
 
@@ -166,6 +209,8 @@ export async function approve(
 export function readApproval(raw: unknown): ApprovalRecord | null {
   const a = raw as Partial<ApprovalRecord> | null;
   if (!a || typeof a !== 'object' || typeof a.approvedAt !== 'number' || typeof a.workflowHash !== 'string' || typeof a.outputHash !== 'string') return null;
+  const snapshot = readSnapshot(a.snapshot);
+  const since = readSince(a.since);
   return {
     approvedAt: a.approvedAt,
     approver: typeof a.approver === 'string' ? a.approver : '',
@@ -178,5 +223,8 @@ export function readApproval(raw: unknown): ApprovalRecord | null {
     resolutions: Array.isArray(a.resolutions) ? a.resolutions : [],
     warnings: Array.isArray(a.warnings) ? a.warnings : [],
     assumptions: Array.isArray(a.assumptions) ? a.assumptions : [],
+    ...(typeof a.methodHash === 'string' ? { methodHash: a.methodHash } : {}),
+    ...(snapshot ? { snapshot } : {}),
+    ...(since ? { since } : {}),
   };
 }

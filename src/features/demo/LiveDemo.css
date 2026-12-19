@@ -29,6 +29,9 @@
 .demo-msg--you { align-self: flex-end; max-width: 85%; padding: 0.5rem 0.9rem; border-radius: 16px 16px 4px 16px; background: var(--sunken); color: var(--text); }
 .demo-msg--jwork { display: flex; align-items: flex-start; gap: 0.55rem; max-width: 92%; color: var(--text-2); }
 .demo-msg--jwork svg { flex-shrink: 0; margin-top: 1px; }
+/* What jwork caught in the AI's first plan: its own line, set apart by a thin rule rather than a bubble. */
+.demo-msg--check { display: flex; align-items: flex-start; gap: 0.5rem; max-width: 92%; padding-left: 0.65rem; border-left: 2px solid var(--accent); color: var(--text); font-size: 0.9rem; }
+.demo-msg--check svg { flex-shrink: 0; margin-top: 1px; color: var(--accent); }
 .demo-dots { display: inline-flex; gap: 4px; padding: 7px 0; }
 .demo-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); animation: demo-dot 1s ease-in-out infinite; }
 .demo-dots i:nth-child(2) { animation-delay: 0.15s; }
@@ -81,6 +84,13 @@
 .demo-result tr:last-child td { border-bottom: 0; }
 .demo-result .num { text-align: right; font-variant-numeric: tabular-nums; }
 .demo-result__more { margin-top: 0.4rem; color: var(--text-3); font-size: 0.78rem; }
+/* Rows the run could not check: named, in the same amber as the review screen, after the rows that were found. */
+.demo-flag { margin-top: 0.7rem; padding: 0.55rem 0.7rem; border-radius: var(--r-sm, 8px); background: var(--warn-soft); animation: demo-rise 0.45s var(--ease) 0.35s both; }
+.demo-flag b { display: flex; align-items: center; gap: 0.4rem; color: var(--warn); font-size: 0.8rem; }
+.demo-flag ul { margin: 0.35rem 0 0; padding: 0; list-style: none; }
+.demo-flag li { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.15rem 0; font-size: 0.78rem; }
+.demo-flag li span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.demo-flag li em { flex-shrink: 0; color: var(--text-2); font-style: normal; }
 
 .demo__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
 .demo__pause { min-width: 6.5rem; }
