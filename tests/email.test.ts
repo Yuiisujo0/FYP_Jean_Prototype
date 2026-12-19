@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emailDraftUrl, isEmailAddress } from '../src/lib/emailDraft.ts';
+import { emailComposeUrl, emailDraftUrl, isEmailAddress, isEmailVia } from '../src/lib/emailDraft.ts';
 
 const draft = { to: 'buyer@example.com', workflow: 'Low stock review', rows: 12, approver: 'Aina', approvedOn: '1 Nov 2026', filename: 'low-stock-review-report.xlsx' };
 const read = (url: string) => {
@@ -43,4 +43,37 @@ test('line breaks in a name cannot add email fields', () => {
 test('characters with a meaning in a web address survive the round trip', () => {
   const m = read(emailDraftUrl({ ...draft, workflow: 'Q&A = 100% #1?' }));
   assert.equal(m.subject, 'Approved report: Q&A = 100% #1?');
+});
+
+test('Gmail and Outlook on the web get the same message in their own compose windows', () => {
+  const g = new URL(emailComposeUrl(draft, 'gmail'));
+  assert.equal(g.origin + g.pathname, 'https://mail.google.com/mail/');
+  assert.equal(g.searchParams.get('view'), 'cm');
+  assert.equal(g.searchParams.get('to'), 'buyer@example.com');
+  assert.equal(g.searchParams.get('su'), 'Approved report: Low stock review');
+  assert.match(g.searchParams.get('body')!, /Approved by Aina on 1 Nov 2026\./);
+  const o = new URL(emailComposeUrl(draft, 'outlook'));
+  assert.equal(o.origin + o.pathname, 'https://outlook.office.com/mail/deeplink/compose');
+  assert.equal(o.searchParams.get('to'), 'buyer@example.com');
+  assert.equal(o.searchParams.get('subject'), 'Approved report: Low stock review');
+  assert.match(o.searchParams.get('body')!, /low-stock-review-report\.xlsx/);
+  assert.equal(emailComposeUrl(draft, 'app'), emailDraftUrl(draft));
+});
+
+test('the web drafts keep spaces, line breaks and special characters', () => {
+  const g = new URL(emailComposeUrl({ ...draft, workflow: 'Q&A = 100% #1?' }, 'gmail'));
+  assert.equal(g.searchParams.get('su'), 'Approved report: Q&A = 100% #1?');
+  assert.doesNotMatch(emailComposeUrl(draft, 'outlook'), /\+/);
+  assert.equal(g.searchParams.get('body')!.split('\n')[0], 'Hello,');
+});
+
+test('a web draft cannot gain extra fields from a name', () => {
+  const g = new URL(emailComposeUrl({ ...draft, workflow: 'x&cc=c@d.com', approver: 'Aina\nBcc: c@d.com' }, 'gmail'));
+  assert.deepEqual([...g.searchParams.keys()], ['view', 'fs', 'to', 'su', 'body']);
+  assert.equal(g.searchParams.get('su'), 'Approved report: x&cc=c@d.com');
+});
+
+test('only the three known places are accepted from storage', () => {
+  for (const v of ['gmail', 'outlook', 'app']) assert.equal(isEmailVia(v), true);
+  for (const v of ['', 'yahoo', 'GMAIL']) assert.equal(isEmailVia(v), false);
 });

@@ -66,6 +66,7 @@ try {
   log('wrong addresses are refused');
 
   // 3. A good address gives a draft with the approval and no value from the data.
+  await page.getByRole('button', { name: 'Email app' }).click();
   await recipient.fill('buyer@example.com');
   const link = page.getByRole('link', { name: 'Prepare email' });
   const href = decodeURIComponent(await link.getAttribute('href'));
@@ -75,10 +76,21 @@ try {
   assert.deepEqual(names.filter(n => href.includes(n)), [], 'no item name in the message');
   log(`draft is right; none of the ${names.length} item names is in it`);
 
+  // The same message can open in Gmail on the web, in a new tab.
+  await page.getByRole('button', { name: 'Gmail' }).click();
+  const gmail = new URL(await link.getAttribute('href'));
+  assert.equal(gmail.host, 'mail.google.com');
+  assert.equal(gmail.searchParams.get('to'), 'buyer@example.com');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.deepEqual(names.filter(n => gmail.href.includes(encodeURIComponent(n)) || gmail.searchParams.get('body').includes(n)), [], 'no item name in the Gmail draft');
+  log('the Gmail draft is right too');
+
   // 4. The button downloads the approved report and says what to do next.
+  // The test stops the link itself, so no email app or website opens on the test computer.
+  await link.evaluate(a => a.addEventListener('click', e => e.preventDefault()));
   const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
   assert.equal(download.suggestedFilename(), 'low-stock-list-report.xlsx');
-  await page.getByText(/is open in your email app/).waitFor();
+  await page.getByText(/is open in Gmail/).waitFor();
   await recipient.scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'tests/shots/email-1-prepared.png' });
   log('report downloaded and the next step is shown');
