@@ -1,0 +1,27 @@
+{
+  "_read_me": "Copy this file to connections.json (which git ignores) and change it. Passwords never go in this file: set the environment variable named in password_env on the computer that runs the connector. Use a read-only database account. The two demo connections read the invented databases made by scripts/make_factory_demo.py.",
+  "connections": [
+    {
+      "name": "test",
+      "label": "Test",
+      "type": "sqlite",
+      "path": "demo/factory_test.db",
+      "production": false
+    },
+    {
+      "name": "production",
+      "label": "Production",
+      "type": "sqlite",
+      "path": "demo/factory_production.db",
+      "production": true,
+      "max_rows": 50000,
+      "timeout_seconds": 20
+    }
+  ],
+  "_more_examples": [
+    { "name": "prod-oracle", "label": "Production", "type": "oracle", "host": "db.factory.local", "port": 1521, "service_name": "MESPROD", "user": "jwork_reader", "password_env": "JWORK_PROD_PASSWORD", "schema": "MES", "production": true, "tables": ["TEST_RESULTS", "UNITS"] },
+    { "name": "test-postgres", "label": "Test", "type": "postgresql", "host": "db-test.factory.local", "database": "mes_test", "user": "jwork_reader", "password_env": "JWORK_TEST_PASSWORD" },
+    { "name": "test-sqlserver", "label": "Test", "type": "sqlserver", "host": "sqltest.factory.local", "database": "MES", "driver": "ODBC Driver 18 for SQL Server", "user": "jwork_reader", "password_env": "JWORK_TEST_PASSWORD" },
+    { "name": "test-mysql", "label": "Test", "type": "mysql", "host": "mysql-test.factory.local", "database": "mes", "user": "jwork_reader", "password_env": "JWORK_TEST_PASSWORD" }
+  ]
+}

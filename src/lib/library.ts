@@ -6,11 +6,11 @@
  * interface, so it is tested in Node with an in-memory store; `idbStore` is the real browser store. The logic is a port
  * of backend/app/routes/datasets.py and the tests in tests/library.test.ts mirror the backend's.
  */
-import type { Dataset, DatasetInfo } from '../types';
+import type { DatabaseLink, Dataset, DatasetInfo } from '../types';
 import type { BackupDataset } from './backup.ts';
 import { requestPersistence } from './persist.ts';
 import { alignToColumns, columnMismatch, type SaveMode, type SaveResult } from './engine.ts';
-import { norm, parseUpload, stripExt, type Parsed, type Row, type Table } from './tables.ts';
+import { norm, stripExt, type Parsed, type Row, type Table } from './tables.ts';
 
 export type UploadMode = 'replace' | 'append' | 'new';
 
@@ -54,10 +54,57 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
   const list = async () => (await store.list()).sort((a, b) => b.updatedAt - a.updatedAt);
 
   async function save(name: string, filename: string, columns: string[], rows: Row[], origin: 'upload' | 'result' = 'upload'): Promise<Dataset> {
-    const existing = (await store.list()).find(d => d.name === name);   // same name replaces the data and keeps the id
+    const all = await store.list();
+    const owned = all.find(d => d.origin === 'database' && norm(d.name) === norm(name));
+    if (owned) throw new Error(dbOwned(owned.name));
+    const existing = all.find(d => d.name === name);   // same name replaces the data and keeps the id
     const t = now();
     const id = await store.put({ id: existing?.id, name, filename, columns, rowCount: rows.length, createdAt: existing?.createdAt ?? t, updatedAt: t, origin }, rows);
     return (await store.get(id))!;
+  }
+
+  /**
+   * Links tables of a company database. No rows are kept: a workflow reads them through the connector when it runs. A
+   * table linked before (from any connection) keeps its dataset, so workflows that read it keep working. Returns the
+   * datasets, in the order given.
+   */
+  async function linkTables(base: Omit<DatabaseLink, 'table'>, tables: { table: string; columns: string[] }[]): Promise<DatasetInfo[]> {
+    const out: DatasetInfo[] = [];
+    for (const t of tables) {
+      const all = await store.list();
+      const same = all.find(d => d.origin === 'database' && d.link?.table.toLowerCase() === t.table.toLowerCase());
+      let name = same?.name ?? t.table;
+      if (!same) {
+        const taken = new Set(all.map(d => norm(d.name)));
+        for (let n = 2; taken.has(norm(name)); n++) name = `${t.table} (database${n > 2 ? ` ${n - 1}` : ''})`;
+      }
+      const time = now();
+      const id = await store.put({
+        id: same?.id, name, filename: t.table, columns: t.columns, rowCount: same?.rowCount ?? 0,
+        createdAt: same?.createdAt ?? time, updatedAt: time, origin: 'database', link: { ...base, table: t.table },
+      }, []);
+      out.push((await store.list()).find(d => d.id === id)!);
+    }
+    return out;
+  }
+
+  /** Moves every table linked through one connection to another, for example from Test to Production. Returns how many. */
+  async function switchConnection(from: { connector: string; connection: string }, to: Omit<DatabaseLink, 'table' | 'connector'>): Promise<number> {
+    let moved = 0;
+    for (const d of await store.list()) {
+      if (d.origin !== 'database' || !d.link || d.link.connection !== from.connection || d.link.connector !== from.connector) continue;
+      await store.put({ ...d, updatedAt: now(), link: { ...d.link, ...to } }, []);
+      moved++;
+    }
+    return moved;
+  }
+
+  /** After a read: the row count and columns as the database has them now. */
+  async function noteRead(id: number, columns: string[], rowCount: number): Promise<void> {
+    const d = (await store.list()).find(x => x.id === id);
+    if (!d || d.origin !== 'database') return;
+    if (d.rowCount === rowCount && d.columns.join('\u0000') === columns.join('\u0000')) return;
+    await store.put({ ...d, columns, rowCount }, []);
   }
 
   /** Adds rows to a stored dataset, which keeps its own column names, origin and id. */
@@ -71,7 +118,7 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
     const wantCols = columns.map(norm).sort().join('\u0000');
     const out: DatasetMatch[] = [];
     for (const d of await list()) {
-      if (d.origin === 'result') continue;   // a file is never offered as an update to a table a workflow saved
+      if (d.origin === 'result' || d.origin === 'database') continue;   // a file never updates a saved result or a database table
       const sameName = wantNames.has(norm(d.name)) || wantNames.has(norm(stripExt(d.filename)));
       const sameColumns = d.columns.map(norm).sort().join('\u0000') === wantCols;
       if (sameName || sameColumns) out.push({ id: d.id, name: d.name, rowCount: d.rowCount, sameName, sameColumns });
@@ -109,7 +156,7 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
     list,
     get: (id: number) => store.get(id),
     remove: (id: number) => store.remove(id),
-    inspect, upload,
+    inspect, upload, linkTables, switchConnection, noteRead,
     /** Every dataset with its rows, for a backup. */
     async exportAll(): Promise<Dataset[]> {
       const out: Dataset[] = [];
@@ -121,7 +168,14 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
     },
     /** Puts datasets from a backup back: a dataset with the same name is replaced, any other dataset is left alone. */
     async importAll(items: BackupDataset[]): Promise<number> {
-      for (const d of items) await save(d.name, d.filename, d.columns, d.rows, d.origin ?? 'upload');
+      for (const d of items) {
+        if (d.origin === 'database' && d.link) {
+          const { table, ...base } = d.link;
+          await linkTables(base, [{ table, columns: d.columns }]);
+        } else {
+          await save(d.name, d.filename, d.columns, d.rows, d.origin === 'result' ? 'result' : 'upload');
+        }
+      }
       return items.length;
     },
     /** Saves a workflow's result table (a Database step). Replaces earlier contents of the same name. */
@@ -139,6 +193,7 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
       if (mode === 'replace') return { total: (await save(clean, `${clean}.csv`, table.columns, table.rows, 'result')).rowCount, created: false };
       const all = await store.list();
       const found = all.find(d => d.name === clean) ?? all.find(d => norm(d.name) === norm(clean));
+      if (found?.origin === 'database') throw new Error(dbOwned(found.name));
       if (!found) return { total: (await save(clean, `${clean}.csv`, table.columns, table.rows, 'result')).rowCount, created: true };
       const target = (await store.get(found.id))!;
       const added = alignToColumns(target.columns, table);
@@ -147,6 +202,8 @@ export function createLibrary(store: DatasetStore, now: () => number = Date.now)
     },
   };
 }
+
+const dbOwned = (name: string) => `“${name}” is a table in your company database, and jwork never writes to it. Use a different name.`;
 
 /* ---------------- stores ---------------- */
 
@@ -236,22 +293,38 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 export async function readUploadFile(file: File): Promise<ParsedFile> {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error('This file is larger than 5 MB.');
   const isExcel = /\.(xlsx|xlsm)$/i.test(file.name);
+  const { parseUpload } = await import('./upload.ts');   // fetched with the first upload, not with the first page
   const parsed = parseUpload(file.name, isExcel ? { bytes: new Uint8Array(await file.arrayBuffer()) } : { text: await file.text() });
   return { ...parsed, filename: file.name };
 }
 
+/** Fired on `window` after the Data library changes, for whoever keeps something built from it (the model's prompt cache). */
+export const DATASETS_CHANGED = 'jwork:datasets-changed';
+const changed = <T,>(value: T): T => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(DATASETS_CHANGED));
+  return value;
+};
+
 export const listDatasets = () => library().list();
 export const getDataset = (id: number) => library().get(id);
-export const deleteDataset = (id: number) => library().remove(id);
+export const deleteDataset = async (id: number) => changed(await library().remove(id));
 export const inspectDataset = (file: ParsedFile) => library().inspect(file);
 /** Once the user has data worth keeping, ask the browser not to evict it (a request, which the browser may refuse). */
-const keepSafe = <T,>(saved: T): T => { void requestPersistence(); return saved; };
+const keepSafe = <T,>(saved: T): T => { void requestPersistence(); return changed(saved); };
 
 export const uploadDataset = async (file: ParsedFile, options: { name?: string; mode?: UploadMode; targetId?: number } = {}) => keepSafe(await library().upload(file, options));
 export const saveTable = async (name: string, table: Table) => keepSafe(await library().saveTable(name, table));
 export const saveResult = async (name: string, table: Table, mode: SaveMode) => keepSafe(await library().saveResult(name, table, mode));
 export const exportDatasets = () => library().exportAll();
-export const importDatasets = (items: BackupDataset[]) => library().importAll(items);
+export const linkDatabaseTables = async (base: Omit<DatabaseLink, 'table'>, tables: { table: string; columns: string[] }[]) => keepSafe(await library().linkTables(base, tables));
+export const switchDatabaseConnection = async (from: { connector: string; connection: string }, to: Omit<DatabaseLink, 'table' | 'connector'>) => changed(await library().switchConnection(from, to));
+/** Keeps the row count and columns shown in the Data library up to date after a database read (no event: nothing the AI sees changes unless the columns do). */
+export const noteDatabaseRead = async (id: number, columns: string[], rowCount: number) => {
+  const before = (await library().list()).find(d => d.id === id);
+  await library().noteRead(id, columns, rowCount);
+  if (before && before.columns.join('\u0000') !== columns.join('\u0000')) changed(undefined);
+};
+export const importDatasets = async (items: BackupDataset[]) => changed(await library().importAll(items));
 
 /** Names and columns of the user's datasets (never rows), so the model can pick real data. Empty if storage is unavailable. */
 export async function datasetBriefs(): Promise<DatasetBrief[]> {

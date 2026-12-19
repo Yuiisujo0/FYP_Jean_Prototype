@@ -34,6 +34,37 @@ To use your own data, upload a CSV or Excel file on **Knowledge base > Data**.
 - With the free hosted model, that request text and those column names go to Cloudflare. With Ollama they stay on your
   computer.
 
+## Connect a company database (optional)
+
+A company can let workflows read tables straight from its own database instead of uploading exports. A small connector
+(the Python backend in `backend/`) runs on the company's network. It only reads, and it sends rows to the person's
+browser only; the AI still sees table and column names, never values.
+
+- **Read-only.** The connector runs only `SELECT` statements it builds itself from table and column names it has
+  checked against the database. It never runs SQL from the browser or from the AI. Sessions are opened read-only where
+  the database allows it (SQLite, PostgreSQL, MySQL, Oracle), and nothing is ever committed. Use a read-only account
+  too: on SQL Server that account is the main protection.
+- **Gentle on a live database.** Every read has a row limit (50,000 by default) and a time limit (20 seconds). A
+  workflow's reads are kept for 5 minutes, so editing it does not query the database again and again. If a table has
+  more rows than the limit, the review shows it as a critical item.
+- **Test first, then Production.** Name both connections in `backend/connections.json`. When workflows give the right
+  answers on Test, "Switch from Test" in the Data library checks that Production has every table and column they use,
+  then moves them. The workflows themselves do not change.
+- **No passwords in files.** Each connection names an environment variable that holds its password. Addresses, users
+  and passwords are never sent to the browser.
+
+Try it with two invented factory databases:
+
+```bash
+cd backend
+.venv/Scripts/python scripts/make_factory_demo.py     # builds demo/factory_test.db and demo/factory_production.db
+copy connections.example.json connections.json         # macOS/Linux: cp
+.venv/Scripts/uvicorn app.main:app --port 8000
+```
+
+Then open Knowledge base, Data, **Connect a database**, and use `http://localhost:8000`. Drivers for other databases
+are optional: `pip install -r requirements-connectors.txt` (PostgreSQL, MySQL, SQL Server, Oracle).
+
 ## Choosing the AI model
 
 **Settings > AI model** offers three options:
@@ -87,7 +118,8 @@ npm run test:public    # the tests that need no private data (what GitHub runs b
 npm run build
 ```
 
-Browser tests are in `tests/e2e-*.mjs` and use Playwright with Edge. `tests/e2e-result.mjs` walks through a first visit.
+Browser tests are in `tests/e2e-*.mjs` and use Playwright with Edge. `tests/e2e-result.mjs` walks through a first visit. `tests/e2e-connector.mjs` starts
+a connector on the invented factory databases and links, runs and switches from Test to Production.
 
 The evaluation tasks and model runs (`backend/eval/`) are kept private, because two of the test sets have not been used
 yet and must stay unseen until the final measurement. The unit tests that read them run only on the development machine.

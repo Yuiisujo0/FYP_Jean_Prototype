@@ -7,12 +7,24 @@
  *
  * FILTER conditions are parsed by a small hand-written parser. Nothing here uses eval or new Function.
  */
-import type { PlannedAction, RowRecord, RunException, RunRegister, RunResult, Step, StepTrace } from '../types';
+import type { PlannedAction, PlannedMessage, RowRecord, RunException, RunRegister, RunResult, Step, StepTrace } from '../types';
+import { compileExpression } from './calc.ts';
+import { isEmailAddress } from './emailDraft.ts';
+import { fillTemplate, unknownPlaceholders } from './mailMerge.ts';
+import { isMonthName, localToday, looksLikeDate, readDate, readPeriod, todayNumber, valueDay } from './dates.ts';
 
 export type Row = Record<string, string>;
-export interface Table { columns: string[]; rows: Row[] }
-/** `origin` is 'result' for a table a workflow saved; absent or 'upload' means the user's own data. */
-export interface DatasetRef { id: number; name: string; filename: string; origin?: 'upload' | 'result' }
+export interface Table {
+  columns: string[];
+  rows: Row[];
+  /** Set when a database table had more rows than the connection's row limit: only `rows.length` of `total` were read. */
+  partial?: { total: number };
+}
+/**
+ * `origin` is 'result' for a table a workflow saved, 'database' for a table in the company's database (read through the
+ * connector, never written); absent or 'upload' means the user's own data.
+ */
+export interface DatasetRef { id: number; name: string; filename: string; origin?: 'upload' | 'result' | 'database'; link?: { label: string; production: boolean; table: string } }
 
 /** What a Database step does when the table already exists. A model never sets this; it defaults to replace. */
 export type SaveMode = 'replace' | 'append';
@@ -23,6 +35,8 @@ export interface RunContext {
   listDatasets: () => Promise<DatasetRef[]>;
   loadDataset: (id: number) => Promise<Table>;
   fetchJson: (url: string) => Promise<unknown>;
+  /** The date "today" means in conditions and calculations (2026-12-12). Absent: this browser's own date. */
+  today?: string;
 }
 
 /** What carrying out approved actions needs: the one place a workflow writes. */
@@ -83,7 +97,7 @@ type Operand = { col: string } | { lit: string; num?: number };
 type Predicate = (row: Row) => boolean;
 
 /** A cell that could not be compared: a blank or a non-number where the condition needs a number. */
-export interface Undecided { column: string; value: string }
+export interface Undecided { column: string; value: string; /** What the cell should have held: a number unless said. */ as?: 'date' | 'yes/no' }
 /**
  * `keep` is what Run does with the row (the long-standing rule: a blank or a non-number never satisfies a numeric
  * comparison, except `!=`). `decided` is false when that outcome hinged on such a value, in three-valued logic
@@ -115,7 +129,10 @@ export function tokenize(text: string): string[] {
   return tokens;
 }
 
-const WORD_OPS = new Set(['contains', 'in', 'between']);
+const WORD_OPS = new Set(['contains', 'in', 'between', 'during', 'is']);
+/** `Qty On Hand is blank`, `Due Date is not empty`: the words that mean an empty cell. */
+const BLANK_WORDS = new Set(['blank', 'empty', 'missing']);
+const UNIT_WORD = /^(days?|weeks?|months?|years?)$/i;
 /** How yes/no columns write their answers. */
 export const YES_WORDS = new Set(['yes', 'true', 'y', 't', '1']);
 export const NO_WORDS = new Set(['no', 'false', 'n', 'f', '0']);
@@ -145,22 +162,29 @@ export function describeCondition(condition: string): string {
   let tokens: string[];
   condition = condition.replace(/`\s*([^`]*?)\s*`/g, '$1');   // `Monthly Salary (RM)` reads as Monthly Salary (RM)
   try { tokens = tokenize(condition); } catch { return condition; }
-  const words: Record<string, string> = { '==': 'is', '=': 'is', '!=': 'is not', '<': 'is less than', '<=': 'is at most', '>': 'is more than', '>=': 'is at least' };
+  const words: Record<string, string> = { '==': 'is', '=': 'is', '!=': 'is not', '<': 'is less than', '<=': 'is at most', '>': 'is more than', '>=': 'is at least', during: 'falls in' };
+  // Compared with a date (2026-11-01, today - 30 days), the same signs read as before / after.
+  const dateWords: Record<string, string> = { '<': 'is before', '<=': 'is on or before', '>': 'is after', '>=': 'is on or after', '==': 'is on', '=': 'is on' };
+  const valueAfter = (at: number) => {
+    const out: string[] = [];
+    for (let k = at; k < tokens.length && !['and', 'or', ')'].includes(tokens[k].toLowerCase()); k++) out.push(tokens[k].replace(/^["']|["']$/g, ''));
+    return out.join(' ');
+  };
   return tokens
-    .map(t => words[t] ?? (t[0] === '"' || t[0] === "'" ? t.slice(1, -1) : t))
+    .map((t, i) => (dateWords[t] && looksLikeDate(valueAfter(i + 1)) ? dateWords[t] : words[t.toLowerCase()] ?? words[t] ?? (t[0] === '"' || t[0] === "'" ? t.slice(1, -1) : t)))
     .join(' ')
     .replace(/\( /g, '(').replace(/ \)/g, ')').replace(/ ,/g, ',');
 }
 
 /** Compiles e.g. `stock < 5 and status contains "late"` into a row predicate. */
-export function compileCondition(text: string, columns: string[]): Predicate {
-  const evaluate = parseCondition(text, columns);
+export function compileCondition(text: string, columns: string[], today?: string): Predicate {
+  const evaluate = parseCondition(text, columns, undefined, today);
   return row => evaluate(row).keep;
 }
 
 /** Like compileCondition, but also says whether each row's outcome was really decided (see CheckedOutcome). */
-export function checkCondition(text: string, columns: string[]): (row: Row) => CheckedOutcome {
-  const evaluate = parseCondition(text, columns);
+export function checkCondition(text: string, columns: string[], today?: string): (row: Row) => CheckedOutcome {
+  const evaluate = parseCondition(text, columns, undefined, today);
   return row => {
     const o = evaluate(row);
     return { keep: o.keep, decided: o.tri !== null, undecided: o.tri === null ? o.undecided : NONE };
@@ -225,9 +249,10 @@ export function conditionComparisons(text: string, columns: string[]): Compariso
   return found;
 }
 
-function parseCondition(text: string, columns: string[], collect?: Comparison[]): Evaluator {
+function parseCondition(text: string, columns: string[], collect?: Comparison[], todayText?: string): Evaluator {
   const tokens = tokenize(joinColumnNames(text, columns).text);
   if (!tokens.length) throw new Error('The filter condition is empty.');
+  const today = todayNumber(todayText ?? localToday());
   let i = 0;
   let lastLeft: Operand | undefined;   // for `salary > 4000 and < 6000`: the second comparison reuses the column
 
@@ -237,7 +262,8 @@ function parseCondition(text: string, columns: string[], collect?: Comparison[])
     if (t[0] === '"' || t[0] === "'") return { lit: t.slice(1, -1) };
     const col = findColumn(columns, t);
     if (col) return { col };
-    if (isNumeric(t)) return { lit: t, num: Number(t) };
+    // A number that starts a date or a span of time (`7 Nov 2026`, `30 days ago`) is read with the words after it.
+    if (isNumeric(t) && !(isMonthName(tokens[i]) || UNIT_WORD.test(tokens[i] ?? ''))) return { lit: t, num: Number(t) };
     if (isLeft) {
       throw new Error(`There is no column “${t}”. Available columns: ${columns.join(', ') || 'none (no data has been read yet)'}.`);
     }
@@ -260,6 +286,19 @@ function parseCondition(text: string, columns: string[], collect?: Comparison[])
       return col && (ordering || ('num' in other && other.num !== undefined)) ? { col } : x;
     };
     [left, right] = [asColumn(left, right), asColumn(right, left)];
+    // A written date (2026-11-01, 7/11/2026, today - 30 days) makes this a comparison of dates: the cells are read as dates,
+    // and a blank or unreadable one cannot be compared, so the row is reported, never quietly left out.
+    const dateOf = (x: Operand) => ('lit' in x && x.num === undefined ? valueDay(x.lit, today) : null);
+    const leftDay = dateOf(left), rightDay = dateOf(right);
+    if (o !== 'contains' && (leftDay !== null || rightDay !== null)) {
+      const day = (x: Operand, fixed: number | null, row: Row) => (fixed !== null ? fixed : 'col' in x ? readDate(row[x.col] ?? '')?.day ?? null : null);
+      return row => {
+        const a = day(left, leftDay, row), b = day(right, rightDay, row);
+        if (a !== null && b !== null) return definite(compare(a, b, o));
+        const undecided = [left, right].flatMap(x => ('col' in x && !readDate(row[x.col] ?? '') ? [{ column: x.col, value: row[x.col] ?? '', as: 'date' as const }] : []));
+        return { keep: o === '!=', tri: null, undecided };
+      };
+    }
     if (collect && 'col' in left && 'lit' in right) collect.push({ column: left.col, op: o, literal: right.lit });
     const wantsNumber = ('num' in left && left.num !== undefined) || ('num' in right && right.num !== undefined);
     return row => {
@@ -267,6 +306,15 @@ function parseCondition(text: string, columns: string[], collect?: Comparison[])
       const b = value(right, row);
       if (o === 'contains') return definite(a.toLowerCase().includes(b.toLowerCase()));
       if (isNumeric(a) && isNumeric(b)) return definite(compare(Number(a), Number(b), o));
+      // Two columns of dates (Closed > Due): compared as dates, so 3/12/2026 comes after 28/11/2026.
+      if ('col' in left && 'col' in right && ['<', '<=', '>', '>=', '==', '=', '!='].includes(o)) {
+        const da = readDate(a), db = readDate(b);
+        if (da && db) return definite(compare(da.day, db.day, o));
+        if (da || db) {
+          const odd = da ? right.col : left.col;
+          return { keep: o === '!=', tri: null, undecided: [{ column: odd, value: row[odd] ?? '', as: 'date' as const }] };
+        }
+      }
       if (wantsNumber) {
         // A number is compared with text or a blank cell: never equal, never ordered. Run keeps that rule, but the
         // outcome is not really decided, so the cells involved are reported.
@@ -317,12 +365,36 @@ function parseCondition(text: string, columns: string[], collect?: Comparison[])
         const v = (row[col] ?? '').trim().toLowerCase();
         if (YES_WORDS.has(v)) return definite(true);
         if (NO_WORDS.has(v)) return definite(false);
-        return { keep: false, tri: null, undecided: [{ column: col, value: row[col] ?? '' }] };
+        return { keep: false, tri: null, undecided: [{ column: col, value: row[col] ?? '', as: 'yes/no' as const }] };
       };
     }
     let op = tokens[i++];
     let negate = false;
     if (op !== undefined && op.toLowerCase() === 'not' && tokens[i]?.toLowerCase() === 'in') { negate = true; op = tokens[i++]; }
+    // `Qty On Hand is blank` / `is not blank`: always decided, so it is how a person asks for the rows a count is missing from.
+    if (op?.toLowerCase() === 'is') {
+      const not = tokens[i]?.toLowerCase() === 'not';
+      if (not) i++;
+      const word = tokens[i++]?.toLowerCase();
+      if (!word || !BLANK_WORDS.has(word) || !('col' in left)) {
+        throw new Error(`“is” must be followed by blank or not blank, such as Qty On Hand is blank, in “${text}”.`);
+      }
+      const col = left.col;
+      return row => definite(((row[col] ?? '').trim() === '') !== not);
+    }
+    // `Claim Date during last month`: the cell's date falls in the period, first and last day included.
+    if (op?.toLowerCase() === 'during') {
+      const p = operand(false);
+      const period = 'lit' in p ? readPeriod(p.lit, today) : null;
+      if (!period || !('col' in left)) {
+        throw new Error(`“during” needs a date column and a period such as this month, last month, this year, 2026-11 or November 2026, in “${text}”.`);
+      }
+      const col = left.col;
+      return row => {
+        const d = readDate(row[col] ?? '');
+        return d ? definite(d.day >= period.from && d.day <= period.to) : { keep: false, tri: null, undecided: [{ column: col, value: row[col] ?? '', as: 'date' as const }] };
+      };
+    }
     if (op === undefined || !(SYMBOL_OPS.has(op) || WORD_OPS.has(op.toLowerCase()))) {
       throw new Error(`Expected a comparison such as < > == contains or in in “${text}”.`);
     }
@@ -406,6 +478,7 @@ export type TransformOp =
   | { kind: 'dedupe'; by: string[] }
   | { kind: 'group'; by: string | null; aggregates: Aggregate[] }
   | { kind: 'join'; dataset: string; left: string; right: string }
+  | { kind: 'calc'; name: string; expression: string }
   | { kind: 'unknown'; why: string };
 
 const AGG_WORDS: Record<string, AggFn> = { count: 'count', average: 'average', avg: 'average', mean: 'average', sum: 'sum', total: 'sum', min: 'min', minimum: 'min', max: 'max', maximum: 'max' };
@@ -450,6 +523,12 @@ export function parseTransform(operation: string): TransformOp {
   if (m) {
     const names = splitList(m[2]);
     return names.length ? { kind: 'drop', names } : { kind: 'unknown', why: '“drop columns” needs the column names.' };
+  }
+  // `add column Stock Value = Qty On Hand * Unit Price (RM)`, `add column Days Open = days since Opened`
+  m = /^(?:add|create|calculate|compute)\s+(?:a\s+)?(?:new\s+)?column\s+(.+?)\s*=\s*(.+)$/i.exec(text);
+  if (m) {
+    const name = m[1].trim().replace(/^[`"']|[`"']$/g, '').trim();
+    return name ? { kind: 'calc', name, expression: m[2].trim() } : { kind: 'unknown', why: '“add column” needs a name, such as add column value = price * quantity.' };
   }
   m = /^rename\s+(.+?)\s+(?:to|as)\s+(.+)$/i.exec(text);
   if (m) return { kind: 'rename', from: m[1].trim(), to: m[2].trim() };
@@ -629,8 +708,42 @@ async function joinRows(table: Table, ids: number[][], op: Extract<TransformOp, 
   };
 }
 
+/** `add column Stock Value = Qty On Hand * Unit Price (RM)`: a new column worked out for every row. A row whose cells cannot
+ *  be used (blank, text, not a date, a division by zero) gets a blank, and those rows are reported, never filled with a guess. */
+function calcColumn(table: Table, ids: number[][], op: Extract<TransformOp, { kind: 'calc' }>, today: string): TransformOutcome {
+  if (findColumn(table.columns, op.name)) throw new Error(`A column named “${op.name}” already exists. Give the new column another name.`);
+  const expression = compileExpression(op.expression, table.columns, todayNumber(today));
+  const missing = new Map<string, { column: string; why: string; ids: number[] }>();
+  const rows = table.rows.map((row, i) => {
+    const r = expression(row);
+    if (r.value === null) {
+      for (const m of r.missing) {
+        const key = `${m.column}:${m.why === 'blank' ? 'blank' : m.why}`;
+        const g = missing.get(key) ?? { column: m.column, why: m.why, ids: [] };
+        g.ids.push(...ids[i]);
+        missing.set(key, g);
+      }
+    }
+    return { ...row, [op.name]: r.value === null ? '' : formatNumber(r.value) };
+  });
+  const notes: Note[] = [...missing.values()].map(g => {
+    const n = new Set(g.ids).size;
+    const what = g.why === 'zero' ? 'divides by zero' : `${plural(n, 'has', 'have')} ${g.why === 'blank' ? 'a blank' : g.why === 'date' ? 'no readable date in' : 'text instead of a number in'} ${g.column}`;
+    return {
+      key: `calc:${op.name}:${g.column}:${g.why}`, kind: 'calc_blank' as const, severity: 'warning' as const, column: g.column || op.name, rows: [...new Set(g.ids)],
+      message: `${count(n, 'row')} ${what}, so ${op.name} is left blank for ${themOrIt(n)}.`,
+    };
+  });
+  const filled = rows.length - new Set(notes.flatMap(x => x.rows)).size;
+  return {
+    table: { columns: [...table.columns, op.name], rows }, ids,
+    message: `Added ${op.name}: worked out for ${filled} of ${count(rows.length, 'row')}`,
+    ...(notes.length ? { notes } : {}),
+  };
+}
+
 /** A few plain-English operations. Anything else is reported as skipped rather than guessed. */
-async function transform({ table, ids }: Tracked, operation: string, ctx: RunContext): Promise<TransformOutcome> {
+async function transform({ table, ids }: Tracked, operation: string, ctx: RunContext, today: string): Promise<TransformOutcome> {
   const op = parseTransform(operation);
   switch (op.kind) {
     case 'select': {
@@ -651,13 +764,21 @@ async function transform({ table, ids }: Tracked, operation: string, ctx: RunCon
     case 'sort': {
       const col = requireColumn(table, op.column);
       const dir = op.desc ? -1 : 1;
+      // A column of dates (and no plain numbers) is sorted by date, so 3/12/2026 comes after 28/11/2026; rows whose cell
+      // is not a date go last, either way round, and are reported.
+      const days = table.rows.map(r => readDate(r[col] ?? '')?.day ?? null);
+      const byDate = days.some(d => d !== null) && !table.rows.some(r => isNumeric(r[col] ?? ''));
       const order = table.rows.map((_, i) => i).sort((i, j) => {
+        if (byDate) {
+          const a = days[i], b = days[j];
+          return a !== null && b !== null ? dir * (a - b) : a !== null ? -1 : b !== null ? 1 : 0;
+        }
         const x = table.rows[i][col] ?? '';
         const y = table.rows[j][col] ?? '';
         return dir * (isNumeric(x) && isNumeric(y) ? Number(x) - Number(y) : x.localeCompare(y));
       });
-      // A mostly numeric column with blanks or text: those rows are not placed by value.
-      const odd = table.rows.flatMap((r, i) => (isNumeric(r[col] ?? '') ? [] : ids[i]));
+      // A mostly numeric (or date) column with blanks or text: those rows are not placed by value.
+      const odd = table.rows.flatMap((r, i) => ((byDate ? days[i] !== null : isNumeric(r[col] ?? '')) ? [] : ids[i]));
       const numeric = table.rows.length - odd.length;
       return {
         table: { columns: table.columns, rows: order.map(i => table.rows[i]) },
@@ -665,7 +786,7 @@ async function transform({ table, ids }: Tracked, operation: string, ctx: RunCon
         message: `Sorted by ${col} (${dir === 1 ? 'ascending' : 'descending'})`,
         ...(numeric > 0 && odd.length > 0 ? { notes: [{
           key: `sort:${col}`, kind: 'sort_values' as const, severity: 'warning' as const, column: col, rows: odd,
-          message: `${count(odd.length, 'row')} ${odd.length === 1 ? 'has' : 'have'} a blank or non-numeric ${col}, so ${odd.length === 1 ? 'its' : 'their'} place in the order is not by value.`,
+          message: `${count(odd.length, 'row')} ${odd.length === 1 ? 'has' : 'have'} a blank or ${byDate ? 'unreadable date in' : 'non-numeric'} ${col}, so ${odd.length === 1 ? 'its' : 'their'} place in the order is not by ${byDate ? 'date' : 'value'}.`,
         }] } : {}),
       };
     }
@@ -678,13 +799,14 @@ async function transform({ table, ids }: Tracked, operation: string, ctx: RunCon
         ...(ids.length > op.n ? { dropped: ids.slice(op.n).map(g => ({ ids: g, reason: `after the first ${count(op.n, 'row')}` })) } : {}),
       };
     }
+    case 'calc': return calcColumn(table, ids, op, today);
     case 'dedupe': return dedupeRows(table, ids, op);
     case 'group': return groupRows(table, ids, op);
     case 'join': return joinRows(table, ids, op, ctx);
     default:
       return {
         table, ids,
-        message: `Skipped: ${op.why} Rows passed through unchanged. Try “select columns a, b”, “drop columns a”, “rename a to b”, “sort by a desc”, “limit 10”, “remove duplicates by a”, “group by a: sum b” or “join other on a”.`,
+        message: `Skipped: ${op.why} Rows passed through unchanged. Try “select columns a, b”, “drop columns a”, “rename a to b”, “sort by a desc”, “limit 10”, “remove duplicates by a”, “group by a: sum b”, “join other on a” or “add column c = a * b”.`,
         skipped: op.why,
       };
   }
@@ -725,7 +847,7 @@ export function toCsv(table: Table): string {
 function describeUndecided(list: Undecided[]): string {
   const seen = new Map<string, string>();
   for (const u of list) {
-    if (!seen.has(u.column)) seen.set(u.column, u.value.trim() === '' ? `${u.column} is blank` : `${u.column} is “${u.value}”, not a number`);
+    if (!seen.has(u.column)) seen.set(u.column, u.value.trim() === '' ? `${u.column} is blank` : `${u.column} is “${u.value}”, not ${u.as === 'date' ? 'a date' : u.as === 'yes/no' ? 'a yes/no answer' : 'a number'}`);
   }
   return [...seen.values()].join(' and ');
 }
@@ -736,6 +858,7 @@ const themOrIt = (n: number) => (n === 1 ? 'it' : 'them');
 export const STEP_SAMPLE_ROWS = 50;
 
 export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport, options: RunOptions = {}): Promise<RunResult> {
+  const today = ctx.today ?? localToday();
   let cur: Tracked = { table: EMPTY, ids: [] };
   const sources = new Set<string>();
   const trace: StepTrace[] = [];
@@ -752,7 +875,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
     ledger.rows[id - 1] = { row: id, status, stepId: step.id, reason };
   };
 
-  const startSource = (step: Step, label: string, table: Table): Tracked => {
+  const startSource = (step: Step, label: string, table: Table, from?: string): Tracked => {
     const unused = ledger.rows.filter(r => r.status === 'kept').length;
     if (ledger.source && unused) {
       raise(step, 'replaced', {
@@ -762,7 +885,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
     }
     ledger.source = label;
     ledger.rows = table.rows.map((_, i) => ({ row: i + 1, status: 'kept' }));
-    input = { name: label, columns: table.columns, rows: table.rows };
+    input = { name: label, columns: table.columns, rows: table.rows, ...(from ? { from } : {}) };
     return { table, ids: table.rows.map((_, i) => [i + 1]) };
   };
 
@@ -784,9 +907,19 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
           const file = step.config.file ?? '';
           const found = findDataset(await ctx.listDatasets(), file);
           if (!found) throw new Error(`No dataset matches “${file}”. Upload it under Knowledge base, Data, or pick one in this step's settings.`);
-          cur = startSource(step, `“${found.name}”`, await ctx.loadDataset(found.id));
+          const from = found.origin === 'database' && found.link ? `the ${found.link.label} database` : undefined;
+          const loaded = await ctx.loadDataset(found.id);
+          cur = startSource(step, `“${found.name}”`, loaded, from);
           sources.add(norm(found.name));
-          message = `Read ${count(cur.table.rows.length, 'row')} from ${found.name}`;
+          message = `Read ${count(cur.table.rows.length, 'row')} from ${found.name}${from ? ` in ${from}` : ''}`;
+          if (loaded.partial && loaded.partial.total > loaded.rows.length) {
+            const left = loaded.partial.total - loaded.rows.length;
+            message += ` (the table has ${count(loaded.partial.total, 'row')})`;
+            raise(step, 'partial', {
+              kind: 'partial_read', severity: 'critical', rows: [],
+              message: `Only the first ${count(loaded.rows.length, 'row')} of “${found.name}” were read: the table has ${count(loaded.partial.total, 'row')}, more than ${from ?? 'the database'} allows in one read. The other ${count(left, 'row')} are not in this result, so totals and lists may be incomplete. Ask IT for a smaller view of the table (for example the last 30 days), or raise the row limit for this connection.`,
+            });
+          }
           break;
         }
 
@@ -803,12 +936,12 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
 
         case 'FILTER': {
           const condition = step.config.condition ?? '';
-          const check = checkCondition(condition, cur.table.columns);
+          const check = checkCondition(condition, cur.table.columns, today);
           const plain = describeCondition(condition);
           const rows: Row[] = [];
           const ids: number[][] = [];
           // Rows whose outcome hinged on a blank or non-number, grouped by what happened, the column and the kind of value.
-          const groups = new Map<string, { kept: boolean; column: string; blank: boolean; ids: number[] }>();
+          const groups = new Map<string, { kept: boolean; column: string; blank: boolean; as?: Undecided['as']; ids: number[] }>();
           let flagged = 0;
           cur.table.rows.forEach((row, i) => {
             const own = cur.ids[i];
@@ -821,7 +954,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
                 const key = `${o.keep ? 'kept' : 'left'}:${u.column}:${blank ? 'blank' : 'text'}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
-                const g = groups.get(key) ?? { kept: o.keep, column: u.column, blank, ids: [] };
+                const g = groups.get(key) ?? { kept: o.keep, column: u.column, blank, as: u.as, ids: [] };
                 g.ids.push(...own);
                 groups.set(key, g);
               }
@@ -834,7 +967,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
             }
           });
           for (const [key, g] of groups) {
-            const what = g.blank ? 'blank' : 'not a number';
+            const what = g.blank ? 'blank' : g.as === 'date' ? 'not a date' : g.as === 'yes/no' ? 'not a yes/no answer' : 'not a number';
             raise(step, key.replace(/^left/, 'undecided'), g.kept
               ? { kind: 'kept_undecided', severity: 'warning', column: g.column, rows: g.ids,
                   message: `${count(g.ids.length, 'row')} kept although ${g.column} is ${what}: “${plain}” could not really be checked on ${themOrIt(g.ids.length)}.` }
@@ -847,7 +980,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
         }
 
         case 'TRANSFORM': {
-          const out = await transform(cur, step.config.operation ?? '', ctx);
+          const out = await transform(cur, step.config.operation ?? '', ctx, today);
           cur = { table: out.table, ids: out.ids };
           message = out.message;
           if (out.readDataset) sources.add(norm(out.readDataset));
@@ -878,6 +1011,9 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
           const mode = saveModeOf(step.config);
           if (sources.has(norm(name))) throw new Error(`“${name}” is a dataset this workflow reads. Use a different table name so the source data is not overwritten.`);
           const existing = (await ctx.listDatasets()).find(d => norm(d.name) === norm(name));
+          if (existing?.origin === 'database') {
+            throw new Error(`“${name}” is a table in your company database, and jwork never writes to it. Use a different table name.`);
+          }
           if (mode === 'replace' && existing?.origin === 'upload') {
             throw new Error(`“${name}” is data you uploaded, and replacing it would overwrite it. Use a different table name, or set mode to append to add rows to it.`);
           }
@@ -902,6 +1038,62 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
           message = mode === 'append'
             ? `Will add ${rows} to “${name}” when you approve the result (nothing is saved yet)`
             : `Will save ${rows} to “${name}” when you approve the result (nothing is saved yet)`;
+          break;
+        }
+
+        case 'EMAIL': {
+          // One email per row, filled in here. Nothing is sent: after approval each opens as a draft the person sends.
+          const table = cur.table;
+          const written = (step.config.to ?? '').trim();
+          if (!written) throw new Error('This step needs the column that holds the email address.');
+          const column = requireColumn(table, written);
+          const subject = step.config.subject ?? '';
+          const body = step.config.body ?? '';
+          if (!subject.trim() && !body.trim()) throw new Error('This step needs a subject or a message.');
+          const unknown = [...new Set([...unknownPlaceholders(subject, table.columns), ...unknownPlaceholders(body, table.columns)])];
+          if (unknown.length) {
+            throw new Error(`The message uses ${unknown.map(n => `{${n}}`).join(', ')}, but ${unknown.length === 1 ? 'that is not a column' : 'those are not columns'}. Available columns: ${table.columns.join(', ')}.`);
+          }
+          const messages: PlannedMessage[] = [];
+          const blank: number[] = [];
+          const bad: number[] = [];
+          const badSample: string[] = [];
+          const byAddress = new Map<string, number[]>();
+          table.rows.forEach((row, i) => {
+            const address = (row[column] ?? '').trim();
+            const src = cur.ids[i] ?? [];
+            if (!address) { blank.push(...src); return; }
+            if (!isEmailAddress(address)) { bad.push(...src); if (badSample.length < 3) badSample.push(address); return; }
+            const seen = address.toLowerCase();
+            byAddress.set(seen, [...(byAddress.get(seen) ?? []), ...src]);
+            messages.push({ to: address, subject: fillTemplate(subject, row, table.columns), body: fillTemplate(body, row, table.columns), rows: src });
+          });
+          if (blank.length) {
+            raise(step, 'no-email', {
+              kind: 'no_email', severity: 'critical', rows: blank, column,
+              message: `${count(blank.length, 'row')} ${plural(blank.length, 'has', 'have')} no address in “${column}”, so no email will be prepared for ${themOrIt(blank.length)}.`,
+            });
+          }
+          if (bad.length) {
+            raise(step, 'bad-email', {
+              kind: 'bad_email', severity: 'critical', rows: bad, column,
+              message: `${count(bad.length, 'row')} ${plural(bad.length, 'has', 'have')} an address in “${column}” that is not an email address (${badSample.map(a => `“${a}”`).join(', ')}), so no email will be prepared for ${themOrIt(bad.length)}.`,
+            });
+          }
+          const repeated = [...byAddress.values()].filter(rows => rows.length > 1);
+          if (repeated.length) {
+            raise(step, 'same-email', {
+              kind: 'same_email', severity: 'warning', rows: repeated.flat(), column,
+              message: `${count(repeated.length, 'address', 'addresses')} ${plural(repeated.length, 'appears', 'appear')} on more than one row, so ${plural(repeated.length, 'that person gets', 'those people get')} one email for each row.`,
+            });
+          }
+          const emails = count(messages.length, 'email');
+          if (!messages.length) message = 'No email to prepare: no row has an email address';
+          else if (options.dryRun) message = `Would prepare ${emails}, one per person (nothing is sent in a preview)`;
+          else {
+            actions.push({ kind: 'email', stepId: step.id, stepName: step.name, column, messages });
+            message = `Will prepare ${emails}, one per person, when you approve the result (nothing is sent)`;
+          }
           break;
         }
 
@@ -967,7 +1159,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
   return {
     columns: cur.table.columns, rows: cur.table.rows,
     message: `Ran ${count(steps.length, 'step')}. The result has ${count(cur.table.rows.length, 'row')}.`,
-    lineage: cur.ids, trace, exceptions, register, input,
+    lineage: cur.ids, trace, exceptions, register, input, today,
     ...(options.dryRun ? {} : { actions }),
   };
 }
@@ -976,6 +1168,11 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
 export async function carryOut(actions: PlannedAction[], ctx: ActContext): Promise<{ stepId: string; message: string }[]> {
   const done: { stepId: string; message: string }[] = [];
   for (const a of actions) {
+    if (a.kind === 'email') {
+      // Nothing leaves the browser here: the person opens each draft and sends it from their own email.
+      done.push({ stepId: a.stepId, message: `${count(a.messages.length, 'email')} ready to open, one per person. Each opens as a draft you send yourself.` });
+      continue;
+    }
     const rows = count(a.rows.length, 'row');
     const saved = await ctx.saveTable(a.table, { columns: a.columns, rows: a.rows }, a.mode);
     const message = a.mode === 'replace' ? `Saved ${rows} to “${a.table}” in the Data library (replaces earlier contents)`

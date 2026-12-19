@@ -20,6 +20,8 @@ export const KEYS = {
   editorLayout: 'jwork.editorLayout',
   history: 'jwork.history.v1',
   lastBackup: 'jwork.lastBackup',
+  emailVia: 'jwork.emailVia',
+  connector: 'jwork.connector',
 } as const;
 
 export function readJSON<T>(key: string, fallback: T): T {

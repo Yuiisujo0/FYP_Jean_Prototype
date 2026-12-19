@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config
-from .routes import datasets, generate, model
+from .routes import database, datasets, generate, model
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
 
@@ -16,6 +16,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def allow_private_network(request, call_next):
+    """Chrome asks before a public site (the live jwork site) may call a server on this computer or company network."""
+    response = await call_next(request)
+    if request.method == "OPTIONS" and request.headers.get("access-control-request-private-network") == "true":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 
 @app.on_event("startup")
@@ -33,3 +42,4 @@ def health() -> dict:
 app.include_router(model.router, prefix="/api")
 app.include_router(generate.router, prefix="/api")
 app.include_router(datasets.router, prefix="/api")
+app.include_router(database.router, prefix="/api")

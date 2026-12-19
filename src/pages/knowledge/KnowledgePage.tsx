@@ -57,7 +57,7 @@ export function KnowledgePage() {
         title="Knowledge base"
         description={tab === 'patterns'
           ? 'Example workflows written for this project. When you describe a task, the two closest are shown to the AI as examples. Notes and imported entries are for reading only and are not sent to the AI.'
-          : 'Your data, kept separate from workflows. Upload a file once and let workflows read it, then replace it when it changes.'}
+          : 'Your data, kept separate from workflows. Upload a file once, or link tables from your company database, and let workflows read it.'}
         actions={tab === 'patterns'
           ? <Button icon={<Upload size={16} />} onClick={() => fileRef.current?.click()}>Import entries</Button>
           : <Button variant="primary" icon={<Upload size={16} />} onClick={() => dataUploadRef.current?.click()}>Upload files</Button>}

@@ -3,7 +3,7 @@
  * Version 1 files have no `datasets`; restoring one leaves the user's datasets alone.
  * Pure functions, tested in Node (tests/backup.test.ts).
  */
-import type { Dataset, Flow, KnowledgeEntry } from '../types';
+import type { DatabaseLink, Dataset, Flow, KnowledgeEntry } from '../types';
 
 export const BACKUP_FORMAT = 'jwork.workspace';
 export const BACKUP_VERSION = 2;
@@ -13,8 +13,10 @@ export interface BackupDataset {
   filename: string;
   columns: string[];
   rows: Record<string, string>[];
-  /** 'result' for a table a workflow saved; anything else is read as an upload */
-  origin?: 'upload' | 'result';
+  /** 'result' for a table a workflow saved, 'database' for a linked table (no rows); anything else is read as an upload */
+  origin?: 'upload' | 'result' | 'database';
+  /** Where a linked database table is read from. No password is ever part of it. */
+  link?: DatabaseLink;
 }
 
 export interface Backup {
@@ -36,7 +38,7 @@ export function buildBackup(parts: { profile: unknown; flows: Flow[]; knowledge:
     flows: parts.flows,
     knowledge: parts.knowledge,
     // ids and timestamps belong to this browser's database, so they are not part of the file
-    datasets: parts.datasets.map(({ name, filename, columns, rows, origin }) => ({ name, filename, columns, rows, ...(origin ? { origin } : {}) })),
+    datasets: parts.datasets.map(({ name, filename, columns, rows, origin, link }) => ({ name, filename, columns, rows, ...(origin ? { origin } : {}), ...(origin === 'database' && link ? { link } : {}) })),
   };
 }
 
@@ -60,6 +62,12 @@ function cleanDataset(x: unknown): BackupDataset | null {
     const row = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
     return Object.fromEntries(columns.map(c => [c, row[c] == null ? '' : String(row[c])]));
   });
+  const l = d.link as Partial<DatabaseLink> | undefined;
+  if (d.origin === 'database') {
+    const ok = l && ['connector', 'connection', 'label', 'table'].every(k => typeof l[k as keyof DatabaseLink] === 'string' && (l[k as keyof DatabaseLink] as string).trim());
+    if (!ok) return null;
+    return { name: d.name.trim(), filename: l.table!, columns, rows: [], origin: 'database', link: { connector: l.connector!, connection: l.connection!, label: l.label!, production: !!l.production, table: l.table! } };
+  }
   return { name: d.name.trim(), filename: typeof d.filename === 'string' && d.filename ? d.filename : `${d.name.trim()}.csv`, columns, rows, ...(d.origin === 'result' ? { origin: 'result' as const } : {}) };
 }
 

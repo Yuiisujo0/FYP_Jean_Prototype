@@ -76,6 +76,47 @@ export interface ApprovalRecord {
   warnings: string[];
   /** Assumptions the approver confirmed. */
   assumptions: string[];
+  /** SHA-256 of the steps without the file they read: the same method on another file (src/lib/compareRuns.ts). */
+  methodHash?: string;
+  /** What was approved, kept to say what changed when the workflow runs on a newer file. Absent when too big to keep. */
+  snapshot?: RunSnapshot;
+  /** Approved after a run on another file: what had changed since the approval before it, as the approver saw it. */
+  since?: SinceRecord;
+}
+
+export type ChangeKind = 'joined' | 'left' | 'changed' | 'unchecked' | 'checked';
+
+/** One row that differs between an approved result and a later run (src/lib/compareRuns.ts). */
+export interface RowChange {
+  kind: ChangeKind;
+  key: string;
+  /** A second value that says what the row is ("Hand Sanitiser 500ml"), when there is one. */
+  label: string;
+  /** Values that differ, in the columns both rows have (at most three). */
+  cells: { column: string; before: string; after: string }[];
+  /** For `unchecked`: why it cannot be checked now. */
+  reason?: string;
+}
+
+/** What changed since an earlier approval. */
+export interface SinceRecord {
+  approver: string;
+  approvedAt: number;
+  /** The file the earlier approval was for. */
+  from: string | null;
+  /** The column rows were matched on. */
+  key: string;
+  changes: RowChange[];
+  unchanged: number;
+}
+
+/** The approved result, as an approval keeps it (src/lib/compareRuns.ts). */
+export interface RunSnapshot {
+  source: string | null;
+  columns: string[];
+  rows: Record<string, string>[];
+  /** The source rows that could not be checked, as read, with the reason. */
+  flagged: { row: Record<string, string>; reason: string }[];
 }
 
 export interface KnowledgeEntry {
@@ -95,8 +136,27 @@ export interface DatasetInfo {
   rowCount: number;
   createdAt: number;
   updatedAt: number;
-  /** 'result' = a table a workflow saved. Absent or 'upload' = the user's own file (also every dataset saved before this field existed). */
-  origin?: 'upload' | 'result';
+  /**
+   * 'result' = a table a workflow saved. 'database' = a table in the company's own database, read through the connector
+   * when a workflow runs (no rows are kept here). Absent or 'upload' = the user's own file (also every dataset saved
+   * before this field existed).
+   */
+  origin?: 'upload' | 'result' | 'database';
+  /** Where a 'database' dataset is read from. */
+  link?: DatabaseLink;
+}
+
+/** A table in a company database, read through jwork's connector (backend/app/connector.py). */
+export interface DatabaseLink {
+  /** The connector's address, for example http://localhost:8000. */
+  connector: string;
+  /** The connection's name in the connector's settings, for example "test". */
+  connection: string;
+  /** What people call it ("Test", "Production"). */
+  label: string;
+  production: boolean;
+  /** The table's name in the database. */
+  table: string;
 }
 
 export interface Dataset extends DatasetInfo {
@@ -112,7 +172,7 @@ export interface NodeRun {
 
 /**
  * A change to the outside world that a run worked out but did not make. It is carried out only after the person approves
- * the result (engine `carryOut`). Saving a table is the only kind so far.
+ * the result (engine `carryOut`): a table is saved, or the emails become drafts the person opens and sends.
  */
 export interface PlannedSave {
   kind: 'save';
@@ -124,7 +184,23 @@ export interface PlannedSave {
   columns: string[];
   rows: Record<string, string>[];
 }
-export type PlannedAction = PlannedSave;
+/** One person's email, filled in from their row. `rows` are the source rows it comes from. */
+export interface PlannedMessage {
+  to: string;
+  subject: string;
+  body: string;
+  rows: number[];
+}
+/** The emails of an "Email each person" step. jwork sends none of them: after approval each opens as a draft. */
+export interface PlannedEmails {
+  kind: 'email';
+  stepId: string;
+  stepName: string;
+  /** The column the addresses come from. */
+  column: string;
+  messages: PlannedMessage[];
+}
+export type PlannedAction = PlannedSave | PlannedEmails;
 
 export interface RunResult {
   columns: string[];
@@ -139,7 +215,10 @@ export interface RunResult {
   /** Every source row and what happened to it, or null when the workflow reads no data. */
   register: RunRegister | null;
   /** The source table as read (kept in memory for the audit record; never stored or sent anywhere). */
-  input?: { name: string; columns: string[]; rows: Record<string, string>[] };
+  /** `from` says where a database table was read: "the Production database". */
+  input?: { name: string; columns: string[]; rows: Record<string, string>[]; from?: string };
+  /** The date "today" meant in this run's conditions and calculations (2026-12-12). Absent in older results. */
+  today?: string;
   /** What the workflow will do once the result is approved, in step order. Absent in a preview and in older results. */
   actions?: PlannedAction[];
 }
@@ -160,6 +239,7 @@ export interface StepTrace {
 }
 
 export type ExceptionKind =
+  | 'partial_read'       // a database table had more rows than the connection's row limit, so only the first ones were read
   | 'undecided_rows'     // rows left out because the condition could not be checked on them (blank or not a number)
   | 'kept_undecided'     // rows kept although the condition could not really be checked on them
   | 'skipped_step'       // a step that did not run; rows passed through unchanged
@@ -171,6 +251,10 @@ export type ExceptionKind =
   | 'duplicate_rows'     // identical rows that all reach the result and are counted again
   | 'replaced_source'    // a later step read another source, so earlier rows were not used
   | 'second_opinion'     // a second plan, written separately, gave a different answer
+  | 'calc_blank'         // a calculated column left blank on rows whose cells could not be used
+  | 'no_email'           // rows with a blank email address: no email is prepared for them
+  | 'bad_email'          // rows whose address does not look like an email address
+  | 'same_email'         // several rows go to the same address, so that person gets several emails
   | 'unbalanced';        // the row register does not add up (a bug guard)
 
 export interface RunException {

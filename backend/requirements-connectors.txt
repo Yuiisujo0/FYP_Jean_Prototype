@@ -1,0 +1,6 @@
+# Optional database drivers for "Connect a database" (backend/app/connector.py). SQLite needs none.
+# Install only the ones your company uses.
+psycopg[binary]>=3.1   # PostgreSQL
+pymysql>=1.1           # MySQL and MariaDB
+pyodbc>=5.0            # SQL Server (also needs Microsoft's ODBC driver, for example "ODBC Driver 18 for SQL Server")
+oracledb>=2.0          # Oracle (thin mode: no Oracle client needed)

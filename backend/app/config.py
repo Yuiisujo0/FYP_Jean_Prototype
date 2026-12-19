@@ -49,5 +49,6 @@ SHOW_VALUES = os.getenv("SHOW_VALUES", "0") == "1"
 # SQLite file for the data library. Relative paths are relative to where uvicorn is started (backend/).
 DB_PATH = os.getenv("DB_PATH", "jwork.db")
 
-# The Vite dev server (any local port) and the GitHub Pages build may call this API.
-ALLOWED_ORIGIN_REGEX = os.getenv("ALLOWED_ORIGIN_REGEX", r"https?://(localhost|127\.0\.0\.1)(:\d+)?")
+# The Vite dev server (any local port) and the public site may call this API (the public site only reaches it when it
+# runs on the person's own computer or inside their company, for "Connect a database").
+ALLOWED_ORIGIN_REGEX = os.getenv("ALLOWED_ORIGIN_REGEX", r"(https?://(localhost|127\.0\.0\.1)(:\d+)?|https://yuiisujo0\.github\.io)")
