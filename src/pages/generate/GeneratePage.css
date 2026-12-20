@@ -176,6 +176,8 @@
 .gx__found:not(.is-exact) .gx__verdict > svg { color: var(--warn); }
 .gx__verdict h2 { font-size: 1.15rem; letter-spacing: -0.01em; }
 .gx__verdict p { margin: 0.2rem 0 0; color: var(--text-2); font-size: 0.9rem; }
+.gx__verdict p b { color: var(--text); font-weight: 620; }
+.gx__back { margin-top: 0.3rem; padding: 0; border: 0; background: none; color: var(--accent-text); font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
 .gx__readings { display: grid; gap: 0.45rem; padding: 0.85rem 0.95rem; border-radius: var(--r-md); background: var(--warn-soft); }
 .gx__readings p { margin: 0 0 0.2rem; color: var(--text); font-size: 0.875rem; line-height: 1.45; }

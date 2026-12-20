@@ -19,6 +19,10 @@ import type { DatasetInfo, Step } from '../../types';
 const SHOWN_ROWS = 8;
 const asSteps = (bare: BareStep[]): Step[] => bare.map((b, i) => ({ id: `x${i}`, type: b.type, name: b.type, description: '', config: b.config }));
 
+/** What the steps do to the rows, in plain words: the filter, order and limit, without choosing or renaming columns. */
+const ruleWords = (steps: BareStep[]) => steps.filter(s => s.type === 'FILTER' || s.type === 'TRANSFORM')
+  .filter(s => !/^(select columns|rename) /i.test(s.config.operation ?? '')).map(s => explainStep(asSteps([s])[0])).join(' ') || 'Keeps every row.';
+
 /** What is sent to the AI when the search finds nothing exact: names and counts, never a cell value. */
 function requestFor(source: DatasetInfo, example: Table, exampleName: string, found: ExampleOutcome | null): string {
   const lines = [
@@ -48,6 +52,8 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
   const [example, setExample] = useState<Table | null>(null);
   const [chosen, setChosen] = useState(0);
   const [aiNote, setAiNote] = useState('');
+  // The answer to "is a row missing from your example?", asked when a simpler rule gives a row or two more.
+  const [answer, setAnswer] = useState<'forgot' | 'meant' | null>(null);
 
   useEffect(() => {
     const onChange = () => void refresh();
@@ -58,9 +64,13 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
   const source = datasets.find(d => d.id === sourceId) ?? null;
   const exampleInfo = datasets.find(d => d.id === exampleId) ?? null;
   const readings = found ? [{ steps: found.steps, notes: found.notes }, ...found.alternatives] : [];
-  const reading = readings[chosen] ?? null;
+  const doubt = found?.doubt;
+  const asking = !!doubt && !answer;
+  const forgot = !!doubt && answer === 'forgot';
+  const exact = found?.outcome === 'exact' || forgot;
+  const reading = forgot ? doubt : readings[chosen] ?? null;
 
-  const clear = () => { setFound(null); setExample(null); setChosen(0); setAiNote(''); setError(''); };
+  const clear = () => { setAnswer(null); setFound(null); setExample(null); setChosen(0); setAiNote(''); setError(''); };
 
   const search = async () => {
     if (!source || !exampleInfo) return;
@@ -129,7 +139,7 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
     let flow = buildFlow({ steps: bare.map(s => ({ type: s.type, ...s.config })) }, description);
     flow = { ...flow, name: nameFromRequest(`Like ${stripExt(exampleInfo.name)}`, flows.map(f => f.name)) };
     addFlow(flow);
-    notify(found?.outcome === 'exact' ? 'Workflow built from your example' : 'Workflow opened with the closest steps to edit');
+    notify(exact ? 'Workflow built from your example' : 'Workflow opened with the closest steps to edit');
     navigate(`/editor/${flow.id}`, { state: { fresh: true } });
   };
 
@@ -156,25 +166,46 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
         </div>
       )}
 
-      {found && example && reading && (
-        <section className={`gx__found card is-${found.outcome}`} aria-live="polite">
+      {found && example && asking && (
+        <section className="gx__found card is-asking" aria-live="polite">
           <header className="gx__verdict">
-            {found.outcome === 'exact' ? <Check size={20} strokeWidth={2.5} aria-hidden /> : <AlertCircle size={20} aria-hidden />}
+            <AlertCircle size={20} aria-hidden />
             <div>
-              <h2>{found.outcome === 'exact' ? 'These steps give your example exactly' : `The closest steps give ${found.matched} of your ${found.total} rows`}</h2>
-              <p>{found.outcome === 'exact'
-                ? `${found.total} of ${found.total} rows match, in the same order, with the same columns.`
+              <h2>{doubt.rows.length === 1 ? 'Is a row missing from your example?' : `Are ${doubt.rows.length} rows missing from your example?`}</h2>
+              <p>A simple rule gives all {found.total} of your rows and {doubt.rows.length === 1 ? 'one more' : `${doubt.rows.length} more`}: <b>{ruleWords(doubt.steps)}</b></p>
+            </div>
+          </header>
+          <Diff title="Not in your example" rows={doubt.rows} columns={example.columns} tone="missing" />
+          <div className="gx__use">
+            <Button variant="primary" onClick={() => setAnswer('forgot')}>{doubt.rows.length === 1 ? 'Yes, I forgot it' : 'Yes, I forgot them'}</Button>
+            <Button onClick={() => setAnswer('meant')}>No, I left {doubt.rows.length === 1 ? 'it' : 'them'} out on purpose</Button>
+          </div>
+        </section>
+      )}
+
+      {found && example && reading && !asking && (
+        <section className={`gx__found card is-${exact ? (found.noRule && !forgot ? 'norule' : 'exact') : found.outcome}`} aria-live="polite">
+          <header className="gx__verdict">
+            {exact && (forgot || !found.noRule) ? <Check size={20} strokeWidth={2.5} aria-hidden /> : <AlertCircle size={20} aria-hidden />}
+            <div>
+              <h2>{forgot ? `These steps give your ${found.total} rows and the ${doubt.rows.length === 1 ? 'one' : doubt.rows.length} you forgot`
+                : exact ? (found.noRule ? 'No rule found, only a list of these rows' : 'These steps give your example exactly') : `The closest steps give ${found.matched} of your ${found.total} rows`}</h2>
+              <p>{forgot ? `Added: ${doubt.rows.map(r => r[example.columns[0]]).join(', ')}.`
+                : found.noRule ? 'The steps pick your rows by their own names, codes or dates, so they would not find new ones in another file. Describe the rule in words instead, or use a longer example.'
+                : exact
+                ? `${found.total} of ${found.total} rows match, in the same order, with the same columns. Check that this is the rule you meant.`
                 : found.reason ?? 'No combination of the supported steps gives exactly these rows.'}</p>
+              {doubt && <button type="button" className="gx__back" onClick={() => setAnswer(null)}>Change my answer</button>}
             </div>
           </header>
 
-          {readings.length > 1 && (
+          {!forgot && readings.length > 1 && (
             <div className="gx__readings" role="radiogroup" aria-label="Readings of your example">
               <p>Your example fits {readings.length === 2 ? 'two readings' : `${readings.length} readings`}. They give the same rows here but may differ next month. Pick the one you meant.</p>
               {readings.map((r, i) => (
                 <button key={i} type="button" role="radio" aria-checked={chosen === i} className={chosen === i ? 'is-on' : ''} onClick={() => setChosen(i)}>
                   <span className="gx__dot" aria-hidden />
-                  <span>{r.steps.filter(s => s.type === 'FILTER' || s.type === 'TRANSFORM').filter(s => !/^(select columns|rename) /i.test(s.config.operation ?? '')).map(s => explainStep(asSteps([s])[0])).join(' ') || 'Keeps every row.'}</span>
+                  <span>{ruleWords(r.steps)}</span>
                 </button>
               ))}
             </div>
@@ -190,7 +221,7 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
             </ul>
           )}
 
-          {found.outcome === 'exact' ? (
+          {exact ? (
             <ExampleRows table={example} mark={() => true} />
           ) : (
             <>
@@ -199,7 +230,7 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
             </>
           )}
 
-          {found.outcome === 'exact' ? (
+          {exact ? (
             <div className="gx__use">
               <label>
                 Use these steps on
@@ -207,7 +238,8 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
                   {datasets.filter(d => d.id !== exampleId && d.columns.join() === (source?.columns ?? []).join()).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
               </label>
-              <Button variant="primary" icon={<ArrowRight size={16} />} onClick={() => use(reading.steps)}>Run and review</Button>
+              {found.noRule && !forgot && <Button icon={<PenLine size={16} />} onClick={words}>Describe it in words</Button>}
+              <Button variant={found.noRule && !forgot ? 'ghost' : 'primary'} icon={<ArrowRight size={16} />} onClick={() => use(reading.steps)}>Run and review</Button>
             </div>
           ) : (
             <div className="gx__use">
@@ -216,7 +248,7 @@ export function ExampleBuilder({ onDescribe }: { onDescribe: (text: string) => v
               <Button variant="ghost" icon={<PenLine size={16} />} onClick={words}>Describe it in words instead</Button>
             </div>
           )}
-          {found.outcome !== 'exact' && source && (
+          {!exact && source && (
             <p className="gx__sent">{busy === 'ai' ? <><LoaderCircle size={14} className="spin" aria-hidden /> Asking the AI…</> : 'The AI would receive only this:'} <q>{requestFor(source, example, exampleInfo?.name ?? '', found)}</q></p>
           )}
           {aiNote && <p className="gx__ainote">{aiNote}</p>}

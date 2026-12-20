@@ -9,6 +9,10 @@
  * simplest is chosen and the others are offered, because only the user knows which was meant. Runs entirely in the
  * browser: no cell value goes anywhere.
  *
+ * A person can forget a row. A rule that fits such a list exactly is then often a strange one (stock 23 or more, to leave
+ * out the one forgotten item). So simpler rules that give every example row and one or two more are looked at too, and
+ * when one is clearly simpler the rows it adds are reported as a doubt, for the user to settle.
+ *
  * Covered: filter (one to three conditions, including two columns compared and blanks kept or left out as the example
  * shows), sort, limit, choose, rename and order columns, remove duplicates, a calculated column (two columns added,
  * subtracted, multiplied or divided), a join with another table in the library, and group by one column with count, sum,
@@ -37,6 +41,9 @@ export interface ExampleInput {
 /** One set of steps that gives the example, with what the example settled or left open. */
 export interface Reading { steps: BareStep[]; notes: string[] }
 
+/** A simpler reading that gives every example row and these as well: left out on purpose, or forgotten? */
+export interface Doubt extends Reading { rows: Row[] }
+
 export interface ExampleOutcome {
   /** exact: the steps give the example exactly. close: the nearest steps found, with the rows that differ. none: nothing ran. */
   outcome: 'exact' | 'close' | 'none';
@@ -51,6 +58,10 @@ export interface ExampleOutcome {
   notes: string[];
   /** Other readings that also give the example exactly but would differ on other data. */
   alternatives: Reading[];
+  /** Rows that may be missing from the example, with the simpler steps that would give them. */
+  doubt?: Doubt;
+  /** The steps only name the example's own rows (order_id in O15, O19, O21), so they would find nothing new next month. */
+  noRule?: boolean;
   /** Why nothing exact could be found. */
   reason?: string;
   /** The result of the chosen steps, to show next to the example. */
@@ -130,6 +141,8 @@ interface Atom {
   note?: string;
   /** The single conditions joined by "and" to make it; absent for a single condition. */
   parts?: string[];
+  /** Picks rows by a value almost every row has its own of (an id, a name). */
+  names?: boolean;
 }
 
 const partsOf = (a: Atom) => a.parts ?? (a.text ? [a.text] : []);
@@ -153,10 +166,10 @@ function keepsOf(text: string, table: Table, today?: string, wanted?: boolean[])
 function atomsFor(table: Table, wanted: boolean[], today?: string): Atom[] {
   const rows = table.rows;
   const atoms: Atom[] = [];
-  const push = (text: string, cost: number, cols: string[], note?: string) => {
+  const push = (text: string, cost: number, cols: string[], note?: string, names?: boolean) => {
     if (atoms.some(a => a.text === text)) return;
     const keep = keepsOf(text, table, today, wanted);
-    if (keep && keep.every((k, i) => k || !wanted[i]) && keep.some((k, i) => !k && !wanted[i])) atoms.push({ text, keep, cost, cols, note });
+    if (keep && keep.every((k, i) => k || !wanted[i]) && keep.some((k, i) => !k && !wanted[i])) atoms.push({ text, keep, cost, cols, note, names });
   };
   const numericCols = table.columns.filter(c => numericColumn(table, c));
 
@@ -204,8 +217,8 @@ function atomsFor(table: Table, wanted: boolean[], today?: string): Atom[] {
     const valuesIn = [...new Map(inside.filter(v => !isBlank(v)).map(v => [key(v), v.trim()])).values()];
     const valuesOutOnly = [...new Map(outside.filter(v => !isBlank(v) && !valuesIn.some(w => key(w) === key(v))).map(v => [key(v), v.trim()])).values()];
     if (valuesIn.length && blanksIn === 0) {
-      if (valuesIn.length === 1) push(`${col(c)} == ${lit(valuesIn[0])}`, 2 + varied, [c]);
-      else if (valuesIn.length <= 4) push(`${col(c)} in ${list(valuesIn)}`, 3 + valuesIn.length + varied, [c]);
+      if (valuesIn.length === 1) push(`${col(c)} == ${lit(valuesIn[0])}`, 2 + varied, [c], undefined, varied > 0);
+      else if (valuesIn.length <= 4) push(`${col(c)} in ${list(valuesIn)}`, 3 + valuesIn.length + varied, [c], undefined, varied > 0);
     }
     if (valuesOutOnly.length && valuesOutOnly.length <= 3 && distinct.size > valuesOutOnly.length) {
       if (valuesOutOnly.length === 1) push(`${col(c)} != ${lit(valuesOutOnly[0])}`, 3 + varied, [c]);
@@ -221,32 +234,45 @@ function atomsFor(table: Table, wanted: boolean[], today?: string): Atom[] {
   return atoms.sort((x, y) => x.cost - y.cost);
 }
 
-/** Conditions (one to three, joined by "and") that keep exactly the wanted rows, simplest first. */
-function conditionsFor(table: Table, wanted: boolean[], today?: string, limit = 8): Atom[] {
-  if (wanted.every(Boolean)) return [{ text: '', keep: wanted, cost: 0, cols: [] }];
+/** The most rows a list may be missing before another rule is simply another rule: none in a list of one or two. */
+const mayMiss = (rows: number) => (rows < 3 ? 0 : rows < 6 ? 1 : 2);
+
+/**
+ * Conditions (one to three, joined by "and") that keep exactly the wanted rows, simplest first. `near` holds those that
+ * keep the wanted rows and one or two more.
+ */
+function conditionsFor(table: Table, wanted: boolean[], today?: string, limit = 8): { found: Atom[]; near: Atom[] } {
+  const everyRow: Atom = { text: '', keep: wanted.map(() => true), cost: 0, cols: [] };
+  if (wanted.every(Boolean)) return { found: [everyRow], near: [] };
   const atoms = atomsFor(table, wanted, today);
-  const exact = (keep: boolean[]) => keep.every((k, i) => k === wanted[i]);
-  const found: Atom[] = [];
-  const add = (a: Atom) => { if (!found.some(f => f.text === a.text)) found.push(a); };
-  for (const a of atoms) if (exact(a.keep)) add(a);
+  const found: Atom[] = [], near: Atom[] = [];
+  const most = mayMiss(wanted.filter(Boolean).length);
+  // Every condition here keeps all the wanted rows (atomsFor sees to it), so only the rows it adds need counting.
+  const add = (a: Atom) => {
+    let more = 0;
+    for (let i = 0; i < wanted.length; i++) if (a.keep[i] && !wanted[i] && ++more > most) return;
+    const into = more ? near : found;
+    if (!into.some(f => f.text === a.text)) into.push(a);
+  };
+  add(everyRow);
+  for (const a of atoms) add(a);
   const and = (x: Atom, y: Atom): Atom => ({
     text: `${x.text} and ${y.text}`, keep: x.keep.map((k, i) => k && y.keep[i]), cost: x.cost + y.cost + 1, cols: [...x.cols, ...y.cols], parts: [...partsOf(x), ...partsOf(y)],
-    note: [x.note, y.note].filter(Boolean).join(' ') || undefined,
+    note: [x.note, y.note].filter(Boolean).join(' ') || undefined, names: x.names || y.names,
   });
   const top = atoms.slice(0, 40);
   for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) {
     if (top[i].cols.join() === top[j].cols.join() && top[i].cols.length === 1 && !/[<>]/.test(top[i].text + top[j].text)) continue;
-    const ab = and(top[i], top[j]);
-    if (exact(ab.keep)) add(ab);
+    add(and(top[i], top[j]));
   }
   if (found.length < limit) {
     const few = atoms.slice(0, 16);
     for (let i = 0; i < few.length; i++) for (let j = i + 1; j < few.length; j++) for (let k = j + 1; k < few.length; k++) {
-      const abc = and(and(few[i], few[j]), few[k]);
-      if (exact(abc.keep)) add(abc);
+      add(and(and(few[i], few[j]), few[k]));
     }
   }
-  return found.sort((a, b) => a.cost - b.cost).slice(0, limit);
+  const simplest = (l: Atom[]) => l.sort((a, b) => a.cost - b.cost).slice(0, limit);
+  return { found: simplest(found), near: simplest(near) };
 }
 
 /* ---------------- columns ---------------- */
@@ -341,6 +367,7 @@ interface Candidate {
   odd?: boolean;
   /** The single conditions of its filter, to spot a reading that only adds a condition. */
   parts?: string[];
+  names?: boolean;
 }
 interface Tried extends Candidate { result: Table; s: ReturnType<typeof score> }
 
@@ -351,6 +378,27 @@ function rankable(t: Table, c: string): boolean {
   if (numericColumn(t, c)) return true;
   const f = t.rows.map(r => r[c] ?? '').filter(v => !isBlank(v));
   return f.length > 0 && f.filter(v => readDate(v)).length / f.length >= 0.8;
+}
+
+/** A list of three or more values that are just the values in the example rows fits by chance, not by meaning. */
+const listsValues = (e: { parts?: string[] }) => (e.parts ?? []).some(p => /(?<!not )\bin \((?:[^(),]+, ){2,}[^()]+\)$/.test(p));
+
+/** What a missing row costs: how much simpler a rule must be before the user is asked about the rows it adds. */
+const MISSING_COST = 3;
+
+const ODD_FOUR = 3;
+
+/** The rows a result has beyond the example, when the rest of it is the example row for row; null when it is not. */
+function rowsBeyond(result: Table, example: Table, most: number): Row[] | null {
+  const cols = example.columns;
+  if (result.columns.join('\n') !== cols.join('\n') || result.rows.length - example.rows.length > most) return null;
+  const beyond: Row[] = [];
+  let i = 0;
+  for (const row of result.rows) {
+    if (i < example.rows.length && sameRow(row, example.rows[i], cols, cols)) i++;
+    else beyond.push(row);
+  }
+  return i === example.rows.length && beyond.length ? beyond : null;
 }
 
 /* ---------------- groups ---------------- */
@@ -454,6 +502,7 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
   };
   let tried = 0;
   const done: Tried[] = [];
+  const doubts: (Candidate & { rows: Row[]; total: number })[] = [];
   const run = async (steps: BareStep[]): Promise<Table | null> => {
     try {
       const r = await runFlow(toSteps(steps), ctx, () => {}, { dryRun: true });
@@ -470,6 +519,20 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
     const s = score(result, example);
     done.push({ ...c, result, s });
     return s.exact;
+  };
+
+  /** For the doubt, "the top 4" counts as odd: a list of four is more often a top 5 with one forgotten. */
+  const doubtCost = (d: Candidate) => d.cost + (d.steps.some(s => /^limit 4$/.test(s.config.operation ?? '')) ? ODD_FOUR : 0);
+  /** Runs a simpler candidate and keeps it when it gives the example and a row or two more. Has its own small budget. */
+  let asked = 0;
+  const most = mayMiss(example.rows.length);
+  const doubtful = async (c: Candidate): Promise<boolean> => {
+    if (asked >= 200) return false;
+    asked++;
+    const result = await run(c.steps);
+    const rows = result && rowsBeyond(result, example, most);
+    if (rows) doubts.push({ ...c, rows, total: c.cost + MISSING_COST * rows.length });
+    return !!rows;
   };
 
   const none = (reason: string): ExampleOutcome => ({ outcome: 'none', steps: [], matched: 0, total: example.rows.length, missing: example.rows, extra: [], notes: [], alternatives: [], tried, reason });
@@ -533,12 +596,13 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
     for (const v of variants) {
       const ded = v.dedupe ? ['remove duplicates'] : [];
       // A condition that keeps exactly the example's rows, then the order.
-      for (const cond of conditionsFor(t, v.wanted, input.today)) {
+      const { found, near } = conditionsFor(t, v.wanted, input.today);
+      for (const cond of found) {
         for (const sort of sorts) {
           const ok = await attempt({
             steps: stepsOf(input.sourceName, base.pre, cond.text, [...(sort ? [sort] : []), ...tail, ...ded]),
             cost: base.cost + cond.cost + (sort ? 1 : 0) + (v.dedupe ? 0.5 : 0), notes: cond.note ? [cond.note] : [],
-            sign: `filter:${[...new Set(cond.cols)].sort().join('+')}`, parts: partsOf(cond),
+            sign: `filter:${[...new Set(cond.cols)].sort().join('+')}`, parts: partsOf(cond), names: cond.names,
           });
           if (ok) break;
         }
@@ -558,6 +622,27 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
             odd: !!sort && !rankable(t, sort.replace(/^sort by /, '').replace(/ desc$/, '')), parts: partsOf(cond),
           });
           if (ok) break;
+        }
+      }
+      // Simpler rules that would add a row or two. Not when a row of the example is not in the source at all.
+      if (v.dedupe || n < example.rows.length || !most) continue;
+      const best = Math.min(...done.filter(d => d.s.exact).map(doubtCost));
+      for (const cond of near) {
+        if (base.cost + cond.cost + MISSING_COST >= best) break;
+        if (listsValues({ parts: partsOf(cond) })) continue;
+        for (const sort of sorts) {
+          const ok = await doubtful({
+            steps: stepsOf(input.sourceName, base.pre, cond.text, [...(sort ? [sort] : []), ...tail]),
+            cost: base.cost + cond.cost + (sort ? 1 : 0), notes: cond.note ? [cond.note] : [], sign: '',
+          });
+          if (ok) break;
+        }
+      }
+      for (const size of [3, 5, 10, 20].filter(s => s > n && s - n <= most)) for (const cond of loose.slice(0, 4).filter(c => !listsValues({ parts: partsOf(c) }))) {
+        for (const sort of sorts.filter(s => s && rankable(t, s.replace(/^sort by /, '').replace(/ desc$/, '')))) {
+          const cost = base.cost + cond.cost + 1 + limitCost(size);
+          if (cost + MISSING_COST * (size - n) >= best) continue;
+          await doubtful({ steps: stepsOf(input.sourceName, base.pre, cond.text, [sort, `limit ${size}`, ...tail]), cost, notes: cond.note ? [cond.note] : [], sign: '' });
         }
       }
     }
@@ -589,12 +674,14 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
     }
   }
 
+  const doubtOver = (cost: number): Doubt | undefined => {
+    const d = doubts.sort((a, b) => a.total - b.total)[0];
+    return d && d.total < cost ? { steps: d.steps, notes: d.notes, rows: d.rows } : undefined;
+  };
   const exacts = done.filter(d => d.s.exact).sort((a, b) => a.cost - b.cost);
   // The chosen condition with more conditions added that change nothing in the example: not a different reading, clutter.
   const addsOnly = (w: Candidate, e: Candidate) =>
     !!w.parts?.length && !!e.parts && e.parts.length > w.parts.length && w.parts.every(p => e.parts!.includes(p));
-  // A list of three or more values that are just the values in the example rows fits by chance, not by meaning.
-  const listsValues = (e: Candidate) => (e.parts ?? []).some(p => /(?<!not )\bin \((?:[^(),]+, ){2,}[^()]+\)$/.test(p));
   if (exacts.length) {
     const win = exacts[0];
     const alternatives: Reading[] = [];
@@ -605,14 +692,14 @@ export async function findStepsFromExample(input: ExampleInput): Promise<Example
       seen.add(e.sign);
       alternatives.push({ steps: e.steps, notes: e.notes });
     }
-    return { outcome: 'exact', steps: win.steps, matched: example.rows.length, total: example.rows.length, missing: [], extra: [], notes: win.notes, alternatives, result: win.result, tried };
+    return { outcome: 'exact', steps: win.steps, matched: example.rows.length, total: example.rows.length, missing: [], extra: [], notes: win.notes, alternatives, doubt: doubtOver(doubtCost(win)), noRule: win.names || undefined, result: win.result, tried };
   }
   const near = [...done].sort((a, b) => b.s.inSet - a.s.inSet || b.s.inPlace - a.s.inPlace || (a.s.missing.length + a.s.extra.length) - (b.s.missing.length + b.s.extra.length) || a.cost - b.cost)[0];
   const reason = !bases.length
     ? 'Some columns of the example do not come from the source table, or from a table it can be joined with, as they are.'
     : 'No combination of the supported steps gives exactly these rows.';
   if (near && near.s.inSet > 0) {
-    return { outcome: 'close', steps: near.steps, matched: near.s.inSet, total: example.rows.length, missing: near.s.missing, extra: near.s.extra, notes: near.notes, alternatives: [], result: near.result, tried, reason };
+    return { outcome: 'close', steps: near.steps, matched: near.s.inSet, total: example.rows.length, missing: near.s.missing, extra: near.s.extra, notes: near.notes, alternatives: [], doubt: doubtOver(Infinity), result: near.result, tried, reason };
   }
-  return none(reason);
+  return { ...none(reason), doubt: doubtOver(Infinity) };
 }

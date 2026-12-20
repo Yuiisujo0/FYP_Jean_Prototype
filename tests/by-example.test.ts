@@ -102,3 +102,55 @@ test('cells are the same when the text or the number is', () => {
   assert.ok(!sameCell('kuching hq', 'Kuching HQ'));
   assert.ok(!sameCell('', '0'));
 });
+
+/* ---- a row left out of the example by mistake ---- */
+
+const REORDER = ['Item Code', 'Item Description', 'Qty On Hand'];
+const without = (t: Table, code: string): Table => ({ columns: t.columns, rows: t.rows.filter(r => r['Item Code'] !== code) });
+
+test('a forgotten row: the simpler rule is asked about, and the row is named', async () => {
+  // Every item of one category, with one forgotten in the middle of the list.
+  const full = pick(nov, r => r['Category'] === 'Stationery', REORDER);
+  const gone = full.rows[Math.floor(full.rows.length / 2)]['Item Code'];
+  const found = await find(without(full, gone));
+  assert.ok(found.doubt, `nothing asked; the steps were ${ops(found.steps).join(' | ')}`);
+  assert.deepEqual(found.doubt.rows.map(r => r['Item Code']), [gone]);
+  assert.equal(ops(found.doubt.steps)[0], 'Category == "Stationery"');
+});
+
+test('a forgotten row in a list of every row is asked about', async () => {
+  const full = pick(nov, () => true, ['Item Code', 'Item Description']);
+  const gone = full.rows[10]['Item Code'];
+  const found = await find(without(full, gone));
+  assert.deepEqual(found.doubt?.rows.map(r => r['Item Code']), [gone]);
+  assert.deepEqual(ops(found.doubt!.steps), ['select columns Item Code, Item Description']);
+});
+
+test('four of the five dearest items: the missing one is named', async () => {
+  const top = [...nov.rows].sort((a, b) => Number(b['Unit Price (RM)']) - Number(a['Unit Price (RM)'])).slice(0, 5);
+  const list = top.filter((_, i) => i !== 2).map(r => ({ 'Item Code': r['Item Code'], 'Unit Price (RM)': r['Unit Price (RM)'] }));
+  const found = await find({ columns: ['Item Code', 'Unit Price (RM)'], rows: list });
+  assert.deepEqual(found.doubt?.rows.map(r => r['Item Code']), [top[2]['Item Code']]);
+});
+
+test('a complete list is not doubted', async () => {
+  const lists = [
+    pick(nov, r => r['Category'] === 'Stationery', REORDER),
+    pick(nov, r => r['Location'] === 'Kuching HQ' && r['Qty On Hand'] !== '' && Number(r['Qty On Hand']) < 5, REORDER),
+    pick(nov, () => true, ['Item Code', 'Item Description']),
+  ];
+  for (const list of lists) {
+    const found = await find(list);
+    assert.equal(found.outcome, 'exact');
+    assert.equal(found.doubt, undefined, `doubted: ${found.doubt && ops(found.doubt.steps).join(' | ')}`);
+  }
+});
+
+test('a list that only its own row names explain is not called a rule', async () => {
+  // Four items with nothing in common.
+  const codes = [1, 8, 18, 33].map(i => nov.rows[i]['Item Code']);
+  const found = await find(pick(nov, r => codes.includes(r['Item Code']), ['Item Code', 'Item Description']));
+  if (found.outcome === 'exact') assert.equal(found.noRule, true, ops(found.steps).join(' | '));
+  const rule = await find(pick(nov, r => r['Category'] === 'Stationery', REORDER));
+  assert.equal(rule.noRule, undefined);
+});

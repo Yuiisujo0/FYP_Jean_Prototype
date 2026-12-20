@@ -1,7 +1,8 @@
 // Drives the real app in Edge/Chromium: build a workflow from an example. Aina uploads November's stock count and the
 // reorder list she made from it by hand (items under 5 at Kuching HQ, with the item whose count is blank), presses Find
 // the steps, sees that the steps give her list exactly and that blanks are kept, and runs them on December's file.
-// Then an example with a row typed by hand: a close match that names the row.
+// Then an example with a row typed by hand: a close match that names the row. Then a list with one item forgotten: jwork asks
+// about that item before it offers any steps, and each answer leads to its own steps.
 // Needs only the frontend (npm run dev), no backend or model. Every run starts with a fresh browser profile.
 // Usage: node tests/e2e-example.mjs [frontendUrl]      PHONE=1 for a 390 px wide screen
 import { chromium } from 'playwright';
@@ -35,6 +36,9 @@ const reorder = nov.rows.filter(r => r['Location'] === 'Kuching HQ' && (r['Qty O
 writeFileSync('tests/shots/Reorder list Nov.csv', csv({ columns: cols, rows: reorder.map(r => Object.fromEntries(cols.map(c => [c, r[c]]))) }));
 const typed = [...nov.rows.filter(r => r['Category'] === 'Stationery').map(r => ({ 'Item Code': r['Item Code'], Category: r['Category'] })), { 'Item Code': 'CT-9999', Category: 'Stationery' }];
 writeFileSync('tests/shots/Stationery typed.csv', csv({ columns: ['Item Code', 'Category'], rows: typed }));
+const stationery = nov.rows.filter(r => r['Category'] === 'Stationery');
+const gone = stationery[Math.floor(stationery.length / 2)];
+writeFileSync('tests/shots/Stationery short.csv', csv({ columns: cols, rows: stationery.filter(r => r !== gone).map(r => Object.fromEntries(cols.map(c => [c, r[c]]))) }));
 log(`the hand-made list has ${reorder.length} rows, ${reorder.filter(r => r['Qty On Hand'] === '').length} with a blank count`);
 
 const pickers = () => page.locator('.gx__table');
@@ -95,6 +99,31 @@ try {
   assert.match(await page.locator('.gx__sent').innerText(), /The AI would receive only this/);
   assert.doesNotMatch(await page.locator('.gx__sent').innerText(), /CT-9999|Stationery"/, 'no cell value in what the AI would receive');
   await shot('example-close');
+
+  // One item forgotten: asked about, by name, with no way to run steps until it is answered.
+  await upload(1, 'tests/shots/Stationery short.csv');
+  await pickers().nth(1).locator('select').selectOption({ label: 'Stationery short' });
+  await page.getByRole('button', { name: 'Find the steps' }).click();
+  await page.locator('.gx__found.is-asking').waitFor();
+  const question = await page.locator('.gx__verdict').innerText();
+  log('forgotten row:', question.replace(/\n/g, ' | '));
+  assert.match(question, /Is a row missing from your example\?/);
+  assert.match(question, /Category is Stationery|Stationery/);
+  assert.equal(await page.locator('.gx__diff tbody tr').count(), 1);
+  assert.match(await page.locator('.gx__diff').innerText(), new RegExp(gone['Item Code']));
+  assert.equal(await page.getByRole('button', { name: 'Run and review' }).count(), 0, 'no steps can run before the answer');
+  await shot('example-forgotten');
+  await page.getByRole('button', { name: /left it out on purpose/ }).click();
+  log('on purpose:', await page.locator('.gx__verdict h2').innerText(), '|', (await page.locator('.gx__steps li').allInnerTexts()).join(' / '));
+  await page.getByRole('button', { name: 'Change my answer' }).click();
+  await page.getByRole('button', { name: 'Yes, I forgot it' }).click();
+  assert.match(await page.locator('.gx__verdict').innerText(), new RegExp(`the one you forgot[\\s\\S]*Added: ${gone['Item Code']}`));
+  await shot('example-forgotten-yes');
+  await page.getByRole('button', { name: 'Run and review' }).click();
+  await page.waitForURL(/\/editor\//);
+  await page.getByText(new RegExp(`Read 40 rows from “Stock Count Nov”: ${stationery.length} in the result`)).first().waitFor({ timeout: 15000 });
+  assert.ok((await page.locator('main').innerText()).includes(gone['Item Code']), 'the forgotten item is in the result');
+  log(`ran with the forgotten item: ${stationery.length} in the result`);
 
   assert.deepEqual(errors.filter(e => !/favicon|Failed to load resource/.test(e)), [], 'no errors in the browser console');
   log('PASS');
