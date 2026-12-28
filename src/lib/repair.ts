@@ -18,6 +18,9 @@
  *   wrong_sort      "the largest fines" sorted by a text column → sort by the number column the request names;
  *   wrong_bound     "fewer than 5" written as <= 5 → the comparison the request's words give (<).
  *
+ * repairRecipient takes out an "Email each person" step when the request writes to one person ("email the manager the items"):
+ * that is one list for them, not a letter to whoever is in the rows. It needs no finding either.
+ *
  * repairPhrasing rewrites operations the engine does not read but whose meaning is plain ("select distinct city",
  * "sum salary", "order by price") into the operations it does read. It needs no finding, only the steps.
  *
@@ -34,6 +37,7 @@ import type { Step } from '../types';
 import { parseTransform, tokenize } from './engine.ts';
 import type { DatasetOutline, Finding } from './grounding.ts';
 import { makeId } from './id.ts';
+import { oneRecipient, type Recipient } from './recipient.ts';
 
 export interface Repaired {
   steps: Step[];
@@ -219,6 +223,31 @@ function namedColumn(request: string, columns: string[]): string | null {
 
 const mkStep = (type: string, config: Record<string, string>, name: string): Step => ({ id: makeId(), type, name, description: '', config });
 
+/** The steps without the emails to each row, ending in the list itself. */
+function oneList(steps: Step[], who: string): Repaired {
+  const work = steps.filter(s => s.type !== 'EMAIL').map(s => ({ ...s, config: s.type === 'OUTPUT' ? { ...s.config, format: 'table' } : { ...s.config } }));
+  if (!work.some(s => s.type === 'OUTPUT')) work.push(mkStep('OUTPUT', { format: 'table' }, 'Output'));
+  return { steps: work, notes: [`Took out the step that emails each row, because your request sends one list to ${who}. After you approve it, the Email button opens one email for it.`] };
+}
+
+/** Whether the rows have this person: a column is called that ("the lecturer", Lecturer), or a step looks the name up. */
+function inTheRows(one: Recipient, steps: Step[], datasets: DatasetOutline[] | undefined): boolean {
+  if (one.kind === 'role') return false;
+  if (one.kind === 'name') return steps.some(s => s.type !== 'EMAIL' && Object.values(s.config).some(v => words(v).includes(words(one.who))));
+  const noun = squash(one.who.split(' ').at(-1)!);
+  return !!datasets?.some(d => d.columns.some(c => squash(c).includes(noun)));
+}
+
+/** An email to each row, when the request writes to one person ("the purchasing manager") and the addresses are not that person's. */
+export function repairRecipient(request: string, steps: Step[], datasets?: DatasetOutline[]): Repaired | null {
+  const email = steps.find(s => s.type === 'EMAIL');
+  const one = email && oneRecipient(request);
+  if (!one || inTheRows(one, steps, datasets)) return null;
+  const column = squash(email.config.to ?? '');
+  const theirs = one.who.toLowerCase().split(' ').some(w => w.length > 1 && !['the', 'my', 'our', 'of'].includes(w) && column.includes(squash(w)));
+  return theirs ? null : oneList(steps, one.who);
+}
+
 /**
  * Whether the request or the plan uses a column that only `own` has, so the other table has to come in beside it, not
  * replace it. One word of a column name is enough ("every trainee" for trainee_id): dropping a table that was needed is
@@ -254,6 +283,9 @@ const sameTable = (name: string, file: string) => squash(name) === squash(file.r
  */
 export function repairRunError(request: string, steps: Step[], error: string, datasets: DatasetOutline[] | undefined): Repaired | null {
   const column = /There is no column “([^”]+)”/.exec(error)?.[1];
+  // repairRecipient left it because the column looked like that person's own ("manager_email"), but there is no such column.
+  const one = column && steps.some(s => s.type === 'EMAIL' && squash(s.config.to ?? '') === squash(column)) ? oneRecipient(request) : null;
+  if (one && !inTheRows(one, steps, datasets)) return oneList(steps, one.who);
   const reads = steps.filter(s => s.type === 'READ_CSV');
   if (!column || !datasets?.length || reads.length > 1 || !words(request).includes(words(column))) return null;
   const holders = datasets.filter(d => d.columns.some(c => squash(c) === squash(column)));

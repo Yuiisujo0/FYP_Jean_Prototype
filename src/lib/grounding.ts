@@ -32,6 +32,7 @@
  *
  * These are hints that something may be wrong, not proof: the user's request is the only authority on what they meant.
  */
+import { withoutMailVerb } from './recipient.ts';
 import type { Step } from '../types';
 import { readDate, readPeriod } from './dates.ts';
 import { conditionComparisons, mixesAndOr } from './engine.ts';
@@ -247,7 +248,7 @@ export function groundingFindings(request: string, steps: Step[], input: { colum
   const source = steps.find(s => s.type === 'READ_CSV')?.config.file ?? '';
   // "employees" in a request about the employees table names that table, not another table's `employee` column.
   const ownName = new Set(contentWords(source.replace(/\.[a-z0-9]+$/i, '')).flatMap(forms));
-  const asks = new Set(contentWords(request).filter(w => !forms(w).some(f => ownName.has(f))).flatMap(forms));
+  const asks = new Set(contentWords(withoutMailVerb(request)).filter(w => !forms(w).some(f => ownName.has(f))).flatMap(forms));
   const names = (column: string) => { const n = norm(column); return n.includes(' ') ? asked.includes(` ${n} `) : forms(n).some(f => asks.has(f)); };
   for (const d of datasets) {
     if (d.name === source || joined.has(d.name.toLowerCase())) continue;

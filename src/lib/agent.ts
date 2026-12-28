@@ -17,7 +17,7 @@ import type { AgentRound, Step } from '../types';
 import { observeRun, REVISE_ON, type TestOutcome } from './observe.ts';
 import { describeChanges, reconcile } from './refine.ts';
 import type { DatasetOutline } from './grounding.ts';
-import { repairByRules, repairPhrasing, repairRunError } from './repair.ts';
+import { repairByRules, repairPhrasing, repairRecipient, repairRunError, type Repaired } from './repair.ts';
 
 export interface RevisionReply {
   nodes: Step[];
@@ -59,10 +59,18 @@ export async function checkByRunning(initial: Step[], deps: AgentDeps, maxRevisi
   };
 
   // Operations written in words the engine does not read but whose meaning is plain ("select distinct city") are
-  // rewritten before the first run. A translation, not a guess, so it does not count as one of the revisions.
-  const phrased = deps.rules !== false ? repairPhrasing(steps, deps.datasets) : null;
+  // rewritten before the first run, and so are emails to each row when the request writes to one person.
+  // A translation, not a guess, so it does not count as one of the revisions.
+  const plain = (given: Step[]): (Repaired & { signals: string[] }) | null => {
+    if (deps.rules === false) return null;
+    const worded = repairPhrasing(given, deps.datasets);
+    const list = deps.request ? repairRecipient(deps.request, worded?.steps ?? given, deps.datasets) : null;
+    if (!worded && !list) return null;
+    return { steps: (list ?? worded)!.steps, notes: [...(worded?.notes ?? []), ...(list?.notes ?? [])], signals: [...(worded ? ['skipped_step'] : []), ...(list ? ['row_emails'] : [])] };
+  };
+  const phrased = plain(steps);
   if (phrased) {
-    record({ signals: ['skipped_step'], sent: '', outcome: 'repaired', detail: `Before running it: ${phrased.notes.join(' ')}` });
+    record({ signals: phrased.signals, sent: '', outcome: 'repaired', detail: `Before running it: ${phrased.notes.join(' ')}` });
     steps = phrased.steps;
   }
 
@@ -115,7 +123,7 @@ export async function checkByRunning(initial: Step[], deps: AgentDeps, maxRevisi
       return { steps, rounds, status: 'open' };
     }
     // The revision can bring the same slips as a first draft (a second input step, select distinct): rewrite them too.
-    const tidied = deps.rules !== false ? repairPhrasing(next.steps, deps.datasets) : null;
+    const tidied = plain(next.steps);
     record({ signals, sent: obs.text, outcome: 'revised', detail: `Ran it on your data: ${describeSignals(signals)} Revised: ${describeChanges(next)}${tidied ? ` Then, before running it: ${tidied.notes.join(' ')}` : ''}` });
     steps = tidied ? tidied.steps : next.steps;
   }
@@ -145,6 +153,7 @@ const SIGNAL_TEXT: Record<string, string> = {
   run_error: 'the run stopped with an error.',
   no_rows: 'the result was empty.',
   skipped_step: 'a step did not run.',
+  row_emails: 'a step emails each row, but the request writes to one person.',
   undecided_rows: 'some rows could not be checked (blank or not a number).',
   filter_kept_all: 'a filter kept every row, so it may not be doing anything.',
 };
