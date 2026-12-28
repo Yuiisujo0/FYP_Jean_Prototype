@@ -1,0 +1,12 @@
+/* A memo typed in the box: the template and the list that were found for it, under the words. */
+.memo__found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin: 0 0.6rem; padding: 0.8rem 0; border-top: 1px solid var(--border); animation: rise 0.25s var(--ease) both; }
+.memo__found label { display: grid; grid-template-columns: 16px 4.5em minmax(0, 1fr); align-items: center; gap: 0.5rem; color: var(--text-2); font-size: 0.875rem; }
+.memo__found svg { color: var(--accent-text); }
+.memo__found small { grid-column: 3; color: var(--text-3); font-size: 0.8125rem; }
+.memo__found select { min-width: 0; width: 100%; }
+.memo__switch { justify-self: start; padding: 0; border: 0; background: none; color: var(--text-3); font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.memo__switch:hover { color: var(--text); }
+.memo__hint { display: flex; align-items: flex-start; gap: 0.6rem; margin: 0; color: var(--text-2); font-size: 0.9375rem; }
+.memo__hint > svg { flex-shrink: 0; margin-top: 0.2em; color: var(--warn); }
+.memo__hint a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.memo__hint a svg { vertical-align: -1px; }

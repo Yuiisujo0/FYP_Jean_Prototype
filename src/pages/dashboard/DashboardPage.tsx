@@ -5,7 +5,7 @@ import { FlowPreview } from '../../components/FlowPreview';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LiveDemo } from '../../features/demo/LiveDemo';
 import { timeAgo } from '../../lib/format';
-import { useFileDrop } from '../../state/useFileDrop';
+import { ATTACH_LABEL, useFileDrop } from '../../state/useFileDrop';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import './DashboardPage.css';
 
@@ -25,8 +25,8 @@ function AskBox({ onText, files }: { onText: (text: string) => void; files: Retu
   return (
     <form className="ask" onSubmit={submit}>
       <Sparkles size={20} aria-hidden />
-      <input value={text} onChange={e => setText(e.target.value)} aria-label="Describe the list or total you need" placeholder="Describe the list or total you need" autoComplete="off" maxLength={500} />
-      <button type="button" className="attach" onClick={files.pick} aria-label="Add a CSV or Excel file" title="Add a CSV or Excel file"><Paperclip size={19} aria-hidden /></button>
+      <input value={text} onChange={e => setText(e.target.value)} aria-label="Describe the list, total or memo you need" placeholder="Describe the list, total or memo you need" autoComplete="off" maxLength={500} />
+      <button type="button" className="attach" onClick={files.pick} aria-label={ATTACH_LABEL} title={ATTACH_LABEL}><Paperclip size={19} aria-hidden /></button>
       {files.input}
       <button type="submit" className="btn btn--primary">Generate <ArrowRight size={17} aria-hidden /></button>
     </form>
@@ -35,7 +35,7 @@ function AskBox({ onText, files }: { onText: (text: string) => void; files: Retu
 
 export function DashboardPage() {
   const { flows, knowledge, ollama, profile } = useWorkspace();
-  // A CSV or Excel file dropped anywhere on the Overview, or chosen with the paperclip, goes to the Data library with what was typed.
+  // A file dropped anywhere on the Overview, or chosen with the paperclip, is added with what was typed.
   const typed = useRef('');
   const onText = useCallback((text: string) => { typed.current = text; }, []);
   const files = useFileDrop(() => typed.current);

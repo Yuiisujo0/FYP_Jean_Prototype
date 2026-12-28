@@ -1,4 +1,4 @@
-import { BookOpen, ChevronRight, Database, Library, Search, Sparkles, Upload, Workflow } from 'lucide-react';
+import { BookOpen, ChevronRight, Database, FileText, Library, Search, Sparkles, Upload, Workflow } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Badge } from '../../components/ui/Badge';
@@ -11,10 +11,11 @@ import { labelOf } from '../../data/nodeKinds';
 import { explainStep } from '../../lib/explain';
 import { plural } from '../../lib/format';
 import { useWorkspace } from '../../state/WorkspaceContext';
+import { TemplateLibrary } from './TemplateLibrary';
 import { DataLibrary } from './DataLibrary';
 import './KnowledgePage.css';
 
-type Tab = 'patterns' | 'data';
+type Tab = 'patterns' | 'data' | 'templates';
 
 /** What the list shows: a workflow pattern (shown to the AI as an example) or a reading note (never sent to the AI). */
 interface Item {
@@ -31,7 +32,7 @@ const GROUPS = ['Workflow patterns', 'Notes'] as const;
 
 export function KnowledgePage() {
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get('tab') === 'data' ? 'data' : 'patterns');
+  const [tab, setTab] = useState<Tab>(() => { const t = params.get('tab'); return t === 'data' || t === 'templates' ? t : 'patterns'; });
   const dataUploadRef = useRef<HTMLInputElement>(null);
   const { knowledge, importKnowledge } = useWorkspace();
   const navigate = useNavigate();
@@ -57,10 +58,11 @@ export function KnowledgePage() {
         title="Knowledge base"
         description={tab === 'patterns'
           ? 'Example workflows written for this project. When you describe a task, the two closest are shown to the AI as examples. Notes and imported entries are for reading only and are not sent to the AI.'
+          : tab === 'templates' ? 'UNIMAS memo templates. jwork finds the right one from your request, so you do not have to look for it on the website.'
           : 'Your data, kept separate from workflows. Upload a file once, or link tables from your company database, and let workflows read it.'}
         actions={tab === 'patterns'
           ? <Button icon={<Upload size={16} />} onClick={() => fileRef.current?.click()}>Import entries</Button>
-          : <Button variant="primary" icon={<Upload size={16} />} onClick={() => dataUploadRef.current?.click()}>Upload files</Button>}
+          : <Button variant="primary" icon={<Upload size={16} />} onClick={() => dataUploadRef.current?.click()}>{tab === 'templates' ? 'Add templates' : 'Upload files'}</Button>}
       />
       <div className="kb-tabs">
         <Segmented<Tab>
@@ -70,10 +72,11 @@ export function KnowledgePage() {
           options={[
             { value: 'patterns', label: 'Patterns', icon: <BookOpen size={15} /> },
             { value: 'data', label: 'Data', icon: <Database size={15} /> },
+            { value: 'templates', label: 'Templates', icon: <FileText size={15} /> },
           ]}
         />
       </div>
-      {tab === 'data' ? <DataLibrary uploadRef={dataUploadRef} /> : <>
+      {tab === 'data' ? <DataLibrary uploadRef={dataUploadRef} /> : tab === 'templates' ? <TemplateLibrary uploadRef={dataUploadRef} /> : <>
       <input
         ref={fileRef}
         type="file"

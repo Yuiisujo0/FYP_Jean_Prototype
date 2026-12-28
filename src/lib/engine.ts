@@ -7,6 +7,8 @@
  *
  * FILTER conditions are parsed by a small hand-written parser. Nothing here uses eval or new Function.
  */
+import type { Template } from './docxTemplate.ts';
+import { memoTable, nameOf, planMemos } from './memoStep.ts';
 import type { PlannedAction, PlannedMessage, RowRecord, RunException, RunRegister, RunResult, Step, StepTrace } from '../types';
 import { compileExpression } from './calc.ts';
 import { isEmailAddress } from './emailDraft.ts';
@@ -35,6 +37,8 @@ export interface RunContext {
   listDatasets: () => Promise<DatasetRef[]>;
   loadDataset: (id: number) => Promise<Table>;
   fetchJson: (url: string) => Promise<unknown>;
+  /** A memo template by its file name, for the "Fill in a memo" step. Throws when there is none with that name. */
+  loadTemplate?: (name: string) => Promise<Template>;
   /** The date "today" means in conditions and calculations (2026-12-12). Absent: this browser's own date. */
   today?: string;
 }
@@ -656,7 +660,7 @@ function dedupeRows(table: Table, ids: number[][], op: Extract<TransformOp, { ki
   };
 }
 
-async function joinRows(table: Table, ids: number[][], op: Extract<TransformOp, { kind: 'join' }>, ctx: RunContext): Promise<TransformOutcome> {
+async function joinRows(table: Table, ids: number[][], op: Extract<TransformOp, { kind: 'join' }>, ctx: RunContext, source?: RunResult['input']): Promise<TransformOutcome> {
   const found = findDataset(await ctx.listDatasets(), op.dataset);
   if (!found) throw new Error(`No dataset matches “${op.dataset}” to join with. Upload it under Knowledge base, Data.`);
   const other = await ctx.loadDataset(found.id);
@@ -691,7 +695,19 @@ async function joinRows(table: Table, ids: number[][], op: Extract<TransformOp, 
     return out;
   });
 
+  // The rows only the other list has. One whose match an earlier step left out is not missing, so the source is asked, not only
+  // the rows that are left.
+  const keysOf = (rows: Row[], column: string) => rows.map(r => sameKey(r[column] ?? ''));
+  const before = source && findColumn(source.columns, left);
+  const known = new Set([...keysOf(table.rows, left), ...(before ? keysOf(source.rows, before) : [])]);
+  const unused = keysOf(other.rows, right).flatMap((key, i) => (key === '' || !known.has(key) ? [i] : []));
+
   const notes: Note[] = [];
+  if (unused.length) notes.push({
+    key: `join-unused:${left}`, kind: 'join_unused', severity: 'warning', column: left, rows: [],
+    message: `${count(unused.length, 'row')} of “${found.name}” ${plural(unused.length, 'has', 'have')} no match in ${source?.name ?? 'the first list'}, so ${plural(unused.length, 'it is', 'they are')} not in the result.`,
+    other: { dataset: found.name, rows: unused.map(i => i + 1), values: unused.map(i => other.rows[i][right] ?? '') },
+  });
   if (unmatched.length) notes.push({
     key: `join-unmatched:${left}`, kind: 'join_unmatched', severity: 'warning', column: left, rows: unmatched,
     message: `${count(unmatched.length, 'row')} ${plural(unmatched.length, 'has', 'have')} no match for ${left} in “${found.name}”, so the added columns are blank.`,
@@ -743,7 +759,7 @@ function calcColumn(table: Table, ids: number[][], op: Extract<TransformOp, { ki
 }
 
 /** A few plain-English operations. Anything else is reported as skipped rather than guessed. */
-async function transform({ table, ids }: Tracked, operation: string, ctx: RunContext, today: string): Promise<TransformOutcome> {
+async function transform({ table, ids }: Tracked, operation: string, ctx: RunContext, today: string, source?: RunResult['input']): Promise<TransformOutcome> {
   const op = parseTransform(operation);
   switch (op.kind) {
     case 'select': {
@@ -802,7 +818,7 @@ async function transform({ table, ids }: Tracked, operation: string, ctx: RunCon
     case 'calc': return calcColumn(table, ids, op, today);
     case 'dedupe': return dedupeRows(table, ids, op);
     case 'group': return groupRows(table, ids, op);
-    case 'join': return joinRows(table, ids, op, ctx);
+    case 'join': return joinRows(table, ids, op, ctx, source);
     default:
       return {
         table, ids,
@@ -980,7 +996,7 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
         }
 
         case 'TRANSFORM': {
-          const out = await transform(cur, step.config.operation ?? '', ctx, today);
+          const out = await transform(cur, step.config.operation ?? '', ctx, today, input);
           cur = { table: out.table, ids: out.ids };
           message = out.message;
           if (out.readDataset) sources.add(norm(out.readDataset));
@@ -1097,6 +1113,44 @@ export async function runFlow(steps: Step[], ctx: RunContext, report: NodeReport
           break;
         }
 
+        case 'MEMO': {
+          // One memo per row (or one memo when nothing was read), put together here. The Word files are made after approval.
+          const name = (step.config.template ?? '').trim();
+          if (!name) throw new Error('This step needs a memo template.');
+          if (!ctx.loadTemplate) throw new Error('Memo templates cannot be opened here.');
+          const template = await ctx.loadTemplate(name);
+          const list = ledger.source ? cur.table : null;
+          const plan = planMemos(template, step.config, list, cur.ids, today);
+          const memos = count(plan.memos.length, 'memo');
+          if (!plan.memos.length) { message = 'No memo to prepare: no row is left'; break; }
+          if (plan.emptyEverywhere.length) {
+            const empty = plan.emptyEverywhere;
+            raise(step, `blank:${empty.map(f => f.id).join(',')}`, {
+              kind: 'memo_blank', severity: 'critical', rows: [],
+              message: `${count(empty.length, 'blank')} still ${plural(empty.length, 'has', 'have')} nothing in ${themOrIt(empty.length)}${list ? ' on every memo' : ''}: ${empty.map(nameOf).join(', ')}. Type ${themOrIt(empty.length)} on the memo, or say why ${plural(empty.length, 'it stays', 'they stay')} blank.`,
+            });
+          }
+          for (const { field, columns, rows } of plan.emptyOnRows) {
+            raise(step, `row-blank:${field.id}`, {
+              kind: 'memo_blank', severity: 'critical', rows, column: columns[0],
+              message: `${count(rows.length, 'memo')} ${plural(rows.length, 'has', 'have')} no ${nameOf(field)}: “${columns.join('” or “')}” is blank in the list. Fill it in there and run again, or say why it stays blank.`,
+            });
+          }
+          if (!list) {
+            const table = memoTable(template, plan.memos[0]);
+            cur = { table, ids: table.rows.map(() => []) };
+          }
+          if (options.dryRun) message = `Would prepare ${memos} (nothing is made in a preview)`;
+          else {
+            actions.push({
+              kind: 'memo', stepId: step.id, stepName: step.name, template: name, subject: template.subject || name.replace(/\.docx$/i, ''), single: !list,
+              names: Object.fromEntries(template.fields.map(f => [f.id, nameOf(f)])), memos: plan.memos,
+            });
+            message = `Will make ${memos} in Word when you approve the result`;
+          }
+          break;
+        }
+
         case 'OUTPUT':
           message = `${count(cur.table.rows.length, 'row')} delivered`;
           break;
@@ -1171,6 +1225,10 @@ export async function carryOut(actions: PlannedAction[], ctx: ActContext): Promi
     if (a.kind === 'email') {
       // Nothing leaves the browser here: the person opens each draft and sends it from their own email.
       done.push({ stepId: a.stepId, message: `${count(a.messages.length, 'email')} ready to open, one per person. Each opens as a draft you send yourself.` });
+      continue;
+    }
+    if (a.kind === 'memo') {
+      done.push({ stepId: a.stepId, message: `${count(a.memos.length, 'memo')} ready to download as Word files.` });
       continue;
     }
     const rows = count(a.rows.length, 'row');

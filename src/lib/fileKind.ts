@@ -44,7 +44,7 @@ export function classifyFile(name: string, head: Uint8Array): FileCheck {
   if (starts(head, PDF)) return asKind('pdf', 'PDF document', 'a PDF document', 'jwork reads tables from CSV or Excel files. Export the table to Excel or CSV first.', ['pdf']);
   if (IMAGES.some(sig => starts(head, sig))) return asKind('image', 'Image', 'a picture', 'jwork cannot read a table from a picture. Use the CSV or Excel file it came from.', ['png', 'jpg', 'jpeg', 'gif', 'webp']);
   if (starts(head, OLE)) {
-    if (ext === 'doc') return no('word', 'Word document', 'jwork reads tables from CSV or Excel files.');
+    if (ext === 'doc') return no('word', 'Word document', 'save it in Word as .docx to use it as a memo template. Tables are read from CSV or Excel files.');
     return no('xls', 'Old Excel file (.xls)', 'open it in Excel and choose Save As, Excel Workbook (.xlsx), then upload that.');
   }
   if (starts(head, ZIP)) {

@@ -8,7 +8,7 @@ export const DRAG_TYPE = 'application/x-jwork-node';
 const GROUPS: { title: string; types: string[] }[] = [
   { title: 'Bring data in', types: ['READ_CSV', 'READ_FILE', 'INPUT', 'HTTP_REQUEST'] },
   { title: 'Work on it', types: ['FILTER', 'TRANSFORM', 'LLM'] },
-  { title: 'Send it out', types: ['OUTPUT', 'DATABASE', 'EMAIL'] },
+  { title: 'Send it out', types: ['OUTPUT', 'DATABASE', 'EMAIL', 'MEMO'] },
 ];
 
 export function NodeLibrary({ onAdd }: { onAdd: (type: string) => void }) {

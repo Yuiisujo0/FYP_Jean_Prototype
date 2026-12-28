@@ -9,6 +9,7 @@
 import employees from '../data/samples/employees.csv?raw';
 import examResults from '../data/samples/exam_results.csv?raw';
 import inventory from '../data/samples/inventory.csv?raw';
+import researchAssistants from '../data/samples/research_assistants.csv?raw';
 import salesOrders from '../data/samples/sales_orders.csv?raw';
 import staffList from '../data/samples/staff_list.csv?raw';
 import { listDatasets, saveTable } from './library';
@@ -34,4 +35,16 @@ export async function addSampleData(): Promise<number> {
     added++;
   }
   return added;
+}
+
+/**
+ * The list that comes with jwork for memos, ready like the templates are; it is put in the Data library when it is first used.
+ * The people in it are not real. One new assistant has no matric number, and one is already appointed.
+ */
+const memoTable = parseCsv(researchAssistants);
+export const MEMO_SAMPLE = { name: 'research_assistants', columns: memoTable.columns, rowCount: memoTable.rows.length };
+export async function addMemoSample(): Promise<boolean> {
+  if ((await listDatasets()).some(d => d.name === MEMO_SAMPLE.name)) return false;
+  await saveTable(MEMO_SAMPLE.name, memoTable);
+  return true;
 }

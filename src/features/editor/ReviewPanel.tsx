@@ -1,14 +1,15 @@
-import { BadgeCheck, Check, CircleAlert, FileSpreadsheet, ListChecks, Lock, Mail, TriangleAlert, Undo2 } from 'lucide-react';
+import { BadgeCheck, Check, ChevronDown, CircleAlert, FileSpreadsheet, FileText, ListChecks, Lock, Mail, TriangleAlert, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Segmented } from '../../components/ui/Segmented';
-import { EMAIL_VIA, emailComposeUrl, isEmailAddress, isEmailVia, messageUrl, type EmailVia } from '../../lib/emailDraft';
+import { EMAIL_VIA, isEmailVia, memoMessage, messageUrl, reportMessage, type EmailVia, type Message } from '../../lib/emailDraft';
 import { slug } from '../../lib/format';
 import { KEYS, readString, writeString } from '../../lib/storage';
 import { useCountUp, useFirstShow } from '../../lib/motion';
 import { canAccept, MIN_REASON } from '../../lib/review';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import type { PlannedEmails, RunException, RunRegister } from '../../types';
+import { MemoFiles, memosOf } from '../memo/MemoAnswer';
 import type { FlowEditor } from './useFlowEditor';
 
 const MAX_ROWS_SHOWN = 12;
@@ -37,6 +38,14 @@ function AcceptForm({ onAccept }: { onAccept: (note: string) => void }) {
   );
 }
 
+const SHOWN_OTHER = 10;
+/** Which rows of the joined list are not in the result, by what they are called there. */
+function OtherRows({ other }: { other: NonNullable<RunException['other']> }) {
+  const left = other.rows.length - SHOWN_OTHER;
+  const names = other.rows.slice(0, SHOWN_OTHER).map((n, i) => `${other.values[i].trim() || 'blank'} (row ${n})`);
+  return <p className="review__rows">In {other.dataset}: {names.join(', ')}{left > 0 && ` and ${left} more`}</p>;
+}
+
 function ExceptionItem({ e, editor, onFocusNode }: { e: RunException; editor: FlowEditor; onFocusNode: (id: string) => void }) {
   const note = editor.decisions.accepted[e.id];
   const critical = e.severity === 'critical';
@@ -48,6 +57,7 @@ function ExceptionItem({ e, editor, onFocusNode }: { e: RunException; editor: Fl
       </div>
       <p>{e.message}</p>
       {e.rows.length > 0 && <p className="review__rows">Source {e.rows.length === 1 ? 'row' : 'rows'}: {rowsText(e.rows)}</p>}
+      {e.other && <OtherRows other={e.other} />}
       {critical && !canAccept(e) && <p className="check__error">This cannot be accepted. Fix the workflow and run it again.</p>}
       {critical && canAccept(e) && (note
         ? <p className="review__accepted">Reason: {note} <button type="button" className="review__undo" onClick={() => editor.reopenException(e.id)}><Undo2 size={13} aria-hidden /> Undo</button></p>
@@ -145,47 +155,37 @@ export function NeedsYourEye({ editor, onFocusNode }: { editor: FlowEditor; onFo
 const savedVia = (): EmailVia => { const v = readString(KEYS.emailVia, 'outlook'); return isEmailVia(v) ? v : 'outlook'; };
 const viaName: Record<EmailVia, string> = { gmail: 'Gmail', outlook: 'Outlook', app: 'your email app' };
 
-/** Only an approved result reaches this box: it downloads the report and opens a draft in the user's own email. */
-function EmailBox({ editor, filename, onDownload, via, onVia, alsoPeople }: {
-  editor: FlowEditor; filename: string; onDownload: () => void; via: EmailVia; onVia: (v: EmailVia) => void;
-  /** The workflow also emails each person: this box is then only about the report, and the choice of email is made above. */
-  alsoPeople: boolean;
+/**
+ * One button; the places to write the email appear when it is pressed. Choosing one downloads the file and opens a draft
+ * there, without an address: that is typed in the email itself. Only an approved result gets this button.
+ */
+function EmailButton({ label = 'Email', message, filename, more, onDownload, onVia }: {
+  label?: string; /** Other documents go with the file, listed under it. */ more?: boolean; message: Message; filename: string; onDownload: () => void; onVia: (v: EmailVia) => void;
 }) {
-  const [to, setTo] = useState('');
-  const [opened, setOpened] = useState('');
-  const { approval, result } = editor;
-  if (!approval || !result) return null;
-  const ready = isEmailAddress(to);
-  const pick = (v: EmailVia) => { onVia(v); setOpened(''); };
-  const web = via !== 'app';
-  const label = <><Mail size={15} aria-hidden /> Prepare email</>;
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<EmailVia | null>(null);
   return (
-    <div className="review__gate">
-      <p className="review__label">{alsoPeople ? 'Send the report by email' : 'Send by email'}</p>
-      {!alsoPeople && <Segmented<EmailVia> label="Where to write the email" value={via} onChange={pick} options={EMAIL_VIA} />}
-      <div className="review__approve review__approve--email">
-        <input className="input" type="email" value={to} onChange={e => { setTo(e.target.value); setOpened(''); }} placeholder="name@company.com" aria-label="Recipient's email address" />
-        {ready ? (
-          <a
-            className="btn btn--primary btn--sm"
-            href={emailComposeUrl({ to, workflow: editor.name, rows: result.register?.kept ?? null, approver: approval.approver, approvedOn: when(approval.approvedAt), filename }, via)}
-            {...(web ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-            onClick={() => { onDownload(); setOpened(to.trim()); }}
-          >
-            {label}
-          </a>
-        ) : <Button variant="primary" size="sm" disabled>{label}</Button>}
-      </div>
-      <p className="check__hint" role="status">
-        <span>
-          {opened
-            ? <>The report is in your downloads and a message to {opened} is open in {viaName[via]}. Attach <b>{filename}</b>, check it and press send.</>
-            : web
-              ? `This downloads the report and opens a message in ${viaName[via]} in a new tab. jwork sends nothing itself.`
-              : 'This downloads the report and opens a message in the email app set up on this computer. jwork sends nothing itself.'}
-        </span>
-      </p>
-    </div>
+    <>
+      <Button size="sm" icon={<Mail size={15} />} aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        {label} <ChevronDown size={14} aria-hidden className={`mail__chevron ${open ? 'is-open' : ''}`} />
+      </Button>
+      {open && (
+        <div className="mail__via">
+          <div role="group" aria-label="Where to write the email">
+            {EMAIL_VIA.map(o => (
+              <a key={o.value} className="btn btn--secondary btn--sm" href={messageUrl(message, o.value)}
+                {...(o.value !== 'app' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                onClick={() => { onVia(o.value); onDownload(); setOpened(o.value); }}>{o.label}</a>
+            ))}
+          </div>
+          <p className="check__hint" role="status">
+            <span>{opened
+              ? <><b>{filename}</b> is in your downloads and a draft is open in {viaName[opened]}. Attach the file{more && ' and the documents listed below'}, add the address and press send.</>
+              : 'This downloads the file and opens a draft. You attach the file and press send.'}</span>
+          </p>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -248,7 +248,7 @@ function PeopleEmails({ batch, via, onVia }: { batch: PlannedEmails; via: EmailV
   );
 }
 
-/** The approval of the result on screen, the Excel report and the email draft. */
+/** The approval of the result on screen, then what it gives: the memos or the Excel report, to download or to email. */
 export function ApproveBox({ editor }: { editor: FlowEditor }) {
   const { profile } = useWorkspace();
   const [approver, setApprover] = useState(profile.name);
@@ -272,13 +272,15 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
 
   const saving = editor.pendingActions.flatMap(a => (a.kind === 'save' ? [`“${a.table}”`] : [])).join(' and ');
   const emails = emailsOf(editor);
+  const memos = memosOf(editor);
+  const memoConfig = memos && editor.ordered.find(s => s.id === memos.stepId)?.config;
   const doApprove = async () => {
     setApproving(true);
     setMessage('');
     try {
       await editor.approveResult(approver);
       setStamped(true);
-      setMessage(`Approved. ${saving ? `The result is now saved to ${saving}. ` : ''}${emails ? `The ${emailCount(emails.messages.length)} are ready below. ` : ''}The report now says so, with fingerprints of the workflow, the input and the result.`);
+      setMessage(`Approved. ${saving ? `The result is now saved to ${saving}. ` : ''}${emails ? `The ${emailCount(emails.messages.length)} are ready below. ` : ''}${memos ? `The ${memos.memos.length === 1 ? 'memo is' : `${memos.memos.length} memos are`} ready below. ` : ''}The report now says so, with fingerprints of the workflow, the input and the result.`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not approve.');
     } finally {
@@ -286,6 +288,7 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
     }
   };
 
+  const giveMemos = approvalForResult && memos && memoConfig;
   const filename = `${slug(editor.name)}-report.xlsx`;
   const report = () => {
     const bytes = editor.reportBytes();
@@ -315,6 +318,7 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
           )}
           {saving && <p className="check__hint">Approving also saves the result to {saving} in the Data library. Nothing is saved before that.</p>}
           {emails && <EmailPreview batch={emails} />}
+          {memos && <p className="check__hint"><FileText size={14} aria-hidden /> <span>Approving gives you {memos.memos.length === 1 ? 'the memo as a Word file' : `${memos.memos.length} Word files, one for each row`}. Nothing is sent.</span></p>}
           <div className={`review__approve ${unlocked ? 'is-unlocked' : ''}`}>
             <input className="input" value={approver} onChange={e => setApprover(e.target.value)} placeholder="Your name" aria-label="Approver name" />
             <Button variant="primary" size="sm" disabled={!gate.canApprove || !approver.trim()} loading={approving} icon={<BadgeCheck size={15} />} onClick={doApprove}>
@@ -325,11 +329,22 @@ export function ApproveBox({ editor }: { editor: FlowEditor }) {
       )}
       {message && <p className="check__hint" role="status"><CircleAlert size={14} aria-hidden /> {message}</p>}
 
-      <Button size="sm" icon={<FileSpreadsheet size={15} />} onClick={report}>
-        Download report (Excel){approvalForResult ? '' : ', draft'}
-      </Button>
       {approvalForResult && emails && <PeopleEmails batch={emails} via={via} onVia={pickVia} />}
-      {approvalForResult && <EmailBox editor={editor} filename={filename} onDownload={report} via={via} onVia={pickVia} alsoPeople={!!emails} />}
+      {/* What the work was for comes first. With memos that is the Word files, so the email is about those and the report is a link. */}
+      {giveMemos && <MemoFiles batch={memos} config={memoConfig} email={(name, get, more) => (
+        <EmailButton message={memoMessage({ subject: memos.subject, count: memos.memos.length, filename: name })} filename={name} more={more} onDownload={get} onVia={pickVia} />
+      )} />}
+      {giveMemos
+        ? <button type="button" className="rv__link" onClick={report}><FileSpreadsheet size={14} aria-hidden /> Download report (Excel)</button>
+        : (
+          <div className="mail__row">
+            <Button size="sm" icon={<FileSpreadsheet size={15} />} onClick={report}>Download report (Excel){approvalForResult ? '' : ', draft'}</Button>
+            {approvalForResult && approval && (
+              <EmailButton label={emails ? 'Email the report' : 'Email'} filename={filename} onDownload={report} onVia={pickVia}
+                message={reportMessage({ workflow: editor.name, rows: result.register?.kept ?? null, approver: approval.approver, approvedOn: when(approval.approvedAt), filename })} />
+            )}
+          </div>
+        )}
     </>
   );
 }

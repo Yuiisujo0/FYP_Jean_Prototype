@@ -200,7 +200,27 @@ export interface PlannedEmails {
   column: string;
   messages: PlannedMessage[];
 }
-export type PlannedAction = PlannedSave | PlannedEmails;
+/** One memo: what goes in each blank of the template (by the blank's id). `rows` are the source rows it comes from. */
+export interface PlannedMemo {
+  title: string;
+  values: Record<string, string>;
+  rows: number[];
+}
+/** The memos of a "Fill in a memo" step. The Word files are made after approval, when the person downloads them. */
+export interface PlannedMemos {
+  kind: 'memo';
+  stepId: string;
+  stepName: string;
+  /** The template's file name in the template library, and what the memo is about. */
+  template: string;
+  subject: string;
+  /** Made without a list: one memo only. */
+  single: boolean;
+  /** What each blank is called, by its id. */
+  names: Record<string, string>;
+  memos: PlannedMemo[];
+}
+export type PlannedAction = PlannedSave | PlannedEmails | PlannedMemos;
 
 export interface RunResult {
   columns: string[];
@@ -247,6 +267,7 @@ export type ExceptionKind =
   | 'no_rows'            // the result is empty
   | 'aggregate_skipped'  // cells left out of an average/sum, or rows with a blank group name
   | 'join_unmatched'     // rows with no match in the joined dataset
+  | 'join_unused'        // rows found only in the joined dataset, so they are not in the result
   | 'join_multiple'      // rows matching several rows in the joined dataset; only the first is used
   | 'duplicate_rows'     // identical rows that all reach the result and are counted again
   | 'replaced_source'    // a later step read another source, so earlier rows were not used
@@ -255,6 +276,7 @@ export type ExceptionKind =
   | 'no_email'           // rows with a blank email address: no email is prepared for them
   | 'bad_email'          // rows whose address does not look like an email address
   | 'same_email'         // several rows go to the same address, so that person gets several emails
+  | 'memo_blank'         // blanks of a memo that have nothing to put in them
   | 'unbalanced';        // the row register does not add up (a bug guard)
 
 export interface RunException {
@@ -268,6 +290,8 @@ export interface RunException {
   /** Source row numbers concerned. */
   rows: number[];
   column?: string;
+  /** Rows of a joined dataset, with their value in the matched column. For the screen and the report only: `message` goes to the AI, this does not. */
+  other?: { dataset: string; rows: number[]; values: string[] };
 }
 
 export type RowStatus = 'kept' | 'excluded' | 'flagged';

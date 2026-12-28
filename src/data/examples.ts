@@ -13,3 +13,9 @@ export const EXAMPLES = [
 
 /** Shorter labels for the landing cover's chips; each fills the prompt box with the full example. */
 export const EXAMPLE_LABELS = ['Sales staff over 6,000', 'Pending orders', 'Orders by status', 'Low stock', 'Email who failed'];
+
+/** Requests that end in a memo, shown first on Generate when the templates are there. The first one works on the list that comes with jwork. */
+export const MEMO_EXAMPLES = [
+  'Prepare an appointment memo for each new research assistant in my list. Project leader Dr San.',
+  'Appoint Ali bin Abu, matric 21030045, as graduate research assistant. Project leader Dr San.',
+];

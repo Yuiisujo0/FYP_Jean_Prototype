@@ -8,6 +8,7 @@ import { GenerationFailed, ProviderUnavailable, type AiLike } from '../pipeline/
 import { generateWorkflow } from '../pipeline/generate';
 import { openAiCompatible } from '../pipeline/openaiAi';
 import { refineWorkflow, reviseWorkflow } from '../pipeline/refine';
+import { planMemoList, readMemoRequest, type MemoBlank, type MemoList, type MemoPlanReading, type MemoReading, type MemoRetry } from '../pipeline/memo';
 import { withStrictSchema } from '../pipeline/strictSchema';
 import { ollamaApiBase, ollamaHelp, providerProblem, readProvider, type ProviderConfig } from './provider';
 
@@ -111,4 +112,18 @@ export function reviseFlow(task: string, steps: { type: string; config: Record<s
   const trimmed = observation.slice(0, 2000);
   if (config.kind === 'service') return request<RefineResult>('/api/revise', json('POST', { request: task, steps, observation: trimmed, datasets }, signal));
   return viaBrowser(config, signal, o => reviseWorkflow(task, steps, trimmed, { ...o, datasets }), datasets);
+}
+
+/** Which words of a request go in which blank of a memo. Sends the request and the names of the blanks, never the template. */
+export function readMemo(prompt: string, blanks: MemoBlank[], signal?: AbortSignal): Promise<MemoReading> {
+  const config = readProvider();
+  if (config.kind === 'service') return request<MemoReading>('/api/memo', json('POST', { request: prompt, blanks }, signal));
+  return viaBrowser(config, signal, o => readMemoRequest(prompt, blanks, o));
+}
+
+/** Memos from a list: which rows, and which column or words go in each blank. Sends the names of the columns, never a row. */
+export function planMemo(prompt: string, blanks: MemoBlank[], list: MemoList, retry?: MemoRetry, signal?: AbortSignal): Promise<MemoPlanReading> {
+  const config = readProvider();
+  if (config.kind === 'service') return request<MemoPlanReading>('/api/memo', json('POST', { request: prompt, blanks, list, ...(retry ? { retry } : {}) }, signal));
+  return viaBrowser(config, signal, o => planMemoList(prompt, blanks, list, { ...o, retry }));
 }

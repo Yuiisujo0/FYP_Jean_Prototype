@@ -40,7 +40,7 @@ const toEdge = (e: FlowEdge): Edge => ({ id: e.id, source: e.source, target: e.t
  */
 const afterActions = (r: RunResult, done: { stepId: string; message: string }[]): RunResult => {
   const said = new Map(done.map(d => [d.stepId, d.message]));
-  return { ...r, actions: (r.actions ?? []).filter(a => a.kind === 'email'), trace: r.trace.map(t => (said.has(t.stepId) ? { ...t, message: said.get(t.stepId)! } : t)) };
+  return { ...r, actions: (r.actions ?? []).filter(a => a.kind !== 'save'), trace: r.trace.map(t => (said.has(t.stepId) ? { ...t, message: said.get(t.stepId)! } : t)) };
 };
 
 /** What we compare to decide whether anything worth saving has changed (selection and measurements are ignored). */
@@ -309,7 +309,10 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
   const refine = useCallback(async (text: string): Promise<{ text: string; ok: boolean }> => {
     setRefining(true);
     try {
-      const current = orderSteps(steps, flowEdges);
+      const all = orderSteps(steps, flowEdges);
+      // The AI changes which rows are used. It does not know the memo step, so that one is kept aside and put back.
+      const memo = all.find(s => s.type === 'MEMO');
+      const current = all.filter(s => s !== memo);
       const out = await refineFlow(current.map(s => ({ type: s.type, config: s.config })), text, undefined, await datasetBriefs());
       if (out.unchanged) return { text: NO_CHANGE, ok: false };
       if (!out.valid) {
@@ -319,6 +322,10 @@ export function useFlowEditor(flow: Flow, save: (patch: Partial<Flow>) => void) 
       const next = reconcile(current, out.nodes);
       if (!next.changes.length && !next.reordered) return { text: NO_CHANGE, ok: false };
 
+      if (memo) {
+        const last = next.steps.at(-1)?.type === 'OUTPUT' ? next.steps.length - 1 : next.steps.length;
+        next.steps = [...next.steps.slice(0, last), memo, ...next.steps.slice(last)];
+      }
       const known = new Map(nodes.map(n => [n.id, n]));
       setNodes(next.steps.map((s, i) => ({ ...(known.get(s.id) ?? toNode(s, i)), position: defaultPosition(i), selected: false, data: { step: s } })));
       setEdges(chainEdges(next.steps).map(toEdge));

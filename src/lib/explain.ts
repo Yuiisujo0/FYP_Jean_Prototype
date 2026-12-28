@@ -4,6 +4,7 @@
  * spot a wrong workflow, such as "customer is Lim" where "contains Lim" was meant, that still passes validation.
  */
 import type { Step } from '../types';
+import { perRow } from './memoStep.ts';
 import { describeCondition, mixesAndOr, parseTransform } from './engine.ts';
 
 const q = (s: string | undefined) => `“${s || '?'}”`;
@@ -12,7 +13,7 @@ export function explainStep(step: Step): string {
   const c = step.config ?? {};
   switch (step.type) {
     case 'INPUT':
-      return `Starts from ${c.source || 'manual'} input.`;
+      return c.source === 'request' ? 'Starts from what you wrote.' : `Starts from ${c.source || 'manual'} input.`;
     case 'READ_CSV':
       return `Reads the ${q(c.file)} dataset.`;
     case 'READ_FILE':
@@ -48,6 +49,12 @@ export function explainStep(step: Step): string {
         : `Saves the rows into the table ${q(c.table)} in the Data library, replacing its contents.`;
     case 'EMAIL':
       return `Prepares one email for each row, to the address in ${q(c.to)}, with the subject ${q(c.subject)}. Nothing is sent: after approval each opens as a draft that you send yourself.`;
+    case 'MEMO': {
+      const { template, ...blanks } = c;
+      const filled = Object.entries(blanks).filter(([, v]) => v.trim());
+      const own = filled.filter(([, v]) => perRow(v)).map(([k, v]) => `${k.replaceAll('_', ' ')} from ${v}`);
+      return `Fills in the Word template ${q(template)}${own.length ? `, one memo for each row (${own.join(', ')})` : ''}. ${own.length && filled.length > own.length ? 'The other details are the same on every memo. ' : ''}A blank with nothing to put in it is reported, never made up.`;
+    }
     case 'OUTPUT':
       return `Shows the result as ${c.format || 'a table'}.`;
     default:

@@ -50,7 +50,7 @@ const upload = async (n, file) => {
 
 try {
   await page.goto(`${base}/generate`);
-  await page.getByRole('button', { name: 'Show an example' }).click();
+  await page.getByRole('link', { name: 'Show jwork' }).click();
   await page.locator('.gx__pick').waitFor();
   await upload(0, 'tests/shots/Stock Count Nov.csv');
   await upload(1, 'tests/shots/Reorder list Nov.csv');

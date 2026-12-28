@@ -116,10 +116,10 @@
 .gen__open { display: inline-flex; align-items: center; padding: 0 0.9rem; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--accent-text); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; text-decoration: none; }
 .gen__open:hover { border-color: var(--accent); }
 
-/* The quiet way out to an empty canvas, for people who would rather add the steps themselves. */
-.gen__blank { color: var(--text-3); font-size: 0.875rem; margin: 0; }
-.gen__blank button { color: var(--accent-text, var(--accent)); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 0; background: none; border: 0; cursor: pointer; }
-.gen__blank button:hover { color: var(--text); }
+/* The quiet ways out: a list already made by hand, or an empty canvas for people who would rather add the steps themselves. */
+.gen__blank { color: var(--text-3); font-size: 0.875rem; line-height: 1.9; margin: 0; }
+.gen__blank button, .gen__blank a { color: var(--accent-text, var(--accent)); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 0; background: none; border: 0; cursor: pointer; }
+.gen__blank button:hover, .gen__blank a:hover { color: var(--text); }
 .gen__foot { display: flex; align-items: center; gap: 0.5rem; color: var(--text-3); font-size: 0.8125rem; }
 .gen__foot svg { color: var(--ok); flex-shrink: 0; }
 
@@ -147,7 +147,8 @@
 /* Narrow: the bar is a column (see above); the paperclip sits on the left, the count stays centred under the button. */
 @media (max-width: 720px) { .gen__bar .attach { align-self: flex-start; } }
 
-/* ---------- Show an example ---------- */
+/* ---------- From a list made by hand ---------- */
+.gen__back { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; }
 /* Two tables chosen one under the other, numbered as in the wireframe; then the verdict, the steps and the rows. */
 .gx { display: grid; gap: 1.25rem; }
 .gx__pick { display: grid; gap: 0.9rem; padding: 1.1rem 1.2rem 1.2rem; border-radius: var(--r-lg); box-shadow: var(--shadow-2); }
@@ -220,3 +221,4 @@
   .gx__pick > button { justify-self: stretch; }
   .gx__use label { flex-wrap: wrap; white-space: normal; }
 }
+

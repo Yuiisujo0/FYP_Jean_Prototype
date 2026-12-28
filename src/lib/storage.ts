@@ -22,6 +22,7 @@ export const KEYS = {
   lastBackup: 'jwork.lastBackup',
   emailVia: 'jwork.emailVia',
   connector: 'jwork.connector',
+  memoDetails: 'jwork.memoDetails',
 } as const;
 
 export function readJSON<T>(key: string, fallback: T): T {

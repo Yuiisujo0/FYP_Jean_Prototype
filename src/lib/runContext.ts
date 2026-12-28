@@ -1,6 +1,7 @@
 /** Connects the execution engine to the data library (stored in this browser) and the network. */
 import { DATASETS_CHANGED, getDataset, listDatasets, noteDatabaseRead, saveResult } from './library';
 import { readLinked } from './connector';
+import { loadTemplate } from './templateStore';
 import type { ActContext, RunContext, Table } from './engine';
 
 /** Where approved actions are made: a saved table goes into the Data library. */
@@ -44,6 +45,7 @@ async function loadDataset(id: number): Promise<Table> {
 export const runContext: RunContext = {
   listDatasets,
   loadDataset,
+  loadTemplate,
   fetchJson: async url => {
     let res: Response;
     try {

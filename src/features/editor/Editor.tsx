@@ -240,7 +240,7 @@ export function Editor({ flow }: { flow: Flow }) {
   };
 
   const notice = (compact = false) => noAnswer && (
-    <NoAnswerNotice why={noAnswer} request={flow.description} onFocusNode={focusNode} onDataAdded={dataAdded} compact={compact} />
+    <NoAnswerNotice memo={editor.steps.some(s => s.type === 'MEMO')} why={noAnswer} request={flow.description} onFocusNode={focusNode} onDataAdded={dataAdded} compact={compact} />
   );
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number }[] = [

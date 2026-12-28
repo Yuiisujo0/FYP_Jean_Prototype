@@ -28,7 +28,7 @@ writeFileSync(flowFile, JSON.stringify({
 const [, ...lines] = readFileSync('sample_data/stock_list.csv', 'utf-8').trim().split(/\r?\n/);
 const names = [...new Set(lines.map(l => l.split(',')[1]))];
 
-const recipient = page.getByLabel("Recipient's email address");
+const email = page.getByRole('button', { name: 'Email', exact: true });
 const run = async () => {
   await page.getByRole('tab', { name: /Check/ }).click();
   await page.getByRole('button', { name: /Run workflow|Run again/ }).click();
@@ -47,8 +47,8 @@ try {
   await run();
 
   // 1. Nothing can be emailed before approval.
-  assert.equal(await recipient.count(), 0, 'no email box before approval');
-  log('before approval there is no email box');
+  assert.equal(await email.count(), 0, 'no Email button before approval');
+  log('before approval there is no Email button');
 
   await page.locator('.review__accept textarea').first().fill('Not counted yet, follow up by hand');
   await page.getByRole('button', { name: 'Accept with this reason' }).click();
@@ -57,63 +57,54 @@ try {
   await page.getByRole('button', { name: 'Approve result' }).click();
   await page.getByText(/Approved by Aina \(test\)/).waitFor();
 
-  // 2. A wrong address cannot go further.
-  await recipient.fill('buyer@example');
-  assert.equal(await page.getByRole('button', { name: 'Prepare email' }).isDisabled(), true);
-  assert.equal(await page.getByRole('link', { name: 'Prepare email' }).count(), 0);
-  await recipient.fill('buyer@example.com?bcc=someone@example.com');
-  assert.equal(await page.getByRole('link', { name: 'Prepare email' }).count(), 0);
-  log('wrong addresses are refused');
+  // 2. One button; the places to write the email appear when it is pressed, and no address is asked for.
+  const places = page.getByRole('group', { name: 'Where to write the email' });
+  assert.equal(await places.count(), 0, 'only the Email button at first');
+  await email.click();
+  assert.deepEqual(await places.getByRole('link').allInnerTexts(), ['Gmail', 'Outlook', 'Email app']);
+  assert.equal(await page.locator('.review input[type=email]').count(), 0, 'no address box');
+  log('one Email button, then the three places');
 
-  // 3. A good address gives a draft with the approval and no value from the data.
-  await page.getByRole('button', { name: 'Email app' }).click();
-  await recipient.fill('buyer@example.com');
-  const link = page.getByRole('link', { name: 'Prepare email' });
-  const href = decodeURIComponent(await link.getAttribute('href'));
-  assert.match(href, /^mailto:buyer@example\.com\?subject=Approved report: Low stock list&body=/);
-  assert.match(href, /low-stock-list-report\.xlsx/);
-  assert.match(href, /Approved by Aina \(test\) on /);
-  assert.deepEqual(names.filter(n => href.includes(n)), [], 'no item name in the message');
-  log(`draft is right; none of the ${names.length} item names is in it`);
-
-  // The same message can open in Gmail on the web, in a new tab.
-  await page.getByRole('button', { name: 'Gmail' }).click();
+  // 3. The draft has the approval and no value from the data.
+  const app = decodeURIComponent(await places.getByRole('link', { name: 'Email app' }).getAttribute('href'));
+  assert.match(app, /^mailto:\?subject=Approved report: Low stock list&body=/);
+  assert.match(app, /low-stock-list-report\.xlsx/);
+  assert.match(app, /Approved by Aina \(test\) on /);
+  const link = places.getByRole('link', { name: 'Gmail' });
   const gmail = new URL(await link.getAttribute('href'));
   assert.equal(gmail.host, 'mail.google.com');
-  assert.equal(gmail.searchParams.get('to'), 'buyer@example.com');
   assert.equal(await link.getAttribute('target'), '_blank');
-  assert.deepEqual(names.filter(n => gmail.href.includes(encodeURIComponent(n)) || gmail.searchParams.get('body').includes(n)), [], 'no item name in the Gmail draft');
-  log('the Gmail draft is right too');
+  assert.equal(new URL(await places.getByRole('link', { name: 'Outlook' }).getAttribute('href')).host, 'outlook.office.com');
+  assert.deepEqual(names.filter(n => app.includes(n) || gmail.searchParams.get('body').includes(n)), [], 'no item name in the message');
+  log(`the drafts are right; none of the ${names.length} item names is in them`);
 
-  // 4. The button downloads the approved report and says what to do next.
+  // 4. Choosing a place downloads the approved report and says what to do next.
   // The test stops the link itself, so no email app or website opens on the test computer.
   await link.evaluate(a => a.addEventListener('click', e => e.preventDefault()));
   const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
   assert.equal(download.suggestedFilename(), 'low-stock-list-report.xlsx');
-  await page.getByText(/is open in Gmail/).waitFor();
-  await recipient.scrollIntoViewIfNeeded();
+  await page.getByText(/a draft is open in Gmail/).waitFor();
+  await email.scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'tests/shots/email-1-prepared.png' });
   log('report downloaded and the next step is shown');
 
-  // The same box on the Result screen, at phone width: the address is readable and nothing runs off the side.
+  // The same button on the Result screen, at phone width: nothing runs off the side.
   await page.getByRole('button', { name: 'Result', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await recipient.fill('purchasing.manager@example.com');
-  await recipient.scrollIntoViewIfNeeded();
-  const box = await recipient.boundingBox();
-  assert.ok(box.width > 280, `the address box is ${box.width}px wide`);
+  await email.click();
+  await places.scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no sideways scrolling');
   await page.screenshot({ path: 'tests/shots/email-2-phone.png' });
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.getByRole('button', { name: 'How it was done', exact: true }).click();
-  log('the box fits at phone width');
+  log('it fits at phone width');
 
-  // 5. A changed workflow loses its approval, and the email box goes with it.
+  // 5. A changed workflow loses its approval, and the Email button goes with it.
   await page.locator('.react-flow__node', { hasText: 'Low stock' }).click();
   await page.locator('#cfg-condition').fill('stock < 40');
   await run();
-  assert.equal(await recipient.count(), 0, 'no email box once the approval no longer applies');
-  log('after the workflow changed the email box is gone');
+  assert.equal(await email.count(), 0, 'no Email button once the approval no longer applies');
+  log('after the workflow changed the Email button is gone');
 
   log('PASS');
   console.log('\nEMAIL E2E PASSED');

@@ -36,7 +36,7 @@ export function smallTalk(text: string): SmallTalk | null {
   if (BYE.test(t)) return { reply: 'Goodbye. Your workflows and requests are kept in this browser.', suggestions: [] };
   if (WHO.test(t) || HELP.test(t)) {
     return {
-      reply: 'jwork turns a plain-language request into a short workflow (read a file, filter, sort, group, join, save), runs it on your data in the browser, and shows a review of every row before you approve the result. Your row values never leave your browser. Try one of these:',
+      reply: 'jwork turns a plain-language request into a short workflow (read a file, filter, sort, group, join, save, or fill in a memo for each person), runs it on your data in the browser, and shows a review of every row before you approve the result. Your row values never leave your browser. Try one of these:',
       suggestions: SUGGESTIONS,
     };
   }

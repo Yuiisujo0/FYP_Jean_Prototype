@@ -63,6 +63,12 @@ export const NODE_KINDS: NodeKind[] = [
     defaultConfig: { to: 'email', subject: 'About {name}', body: 'Dear {name},' }, required: ['to', 'subject', 'body'],
   },
   {
+    type: 'MEMO', label: 'Fill in a memo', category: 'output',
+    blurb: 'Fill a Word template, one memo for each row',
+    defaultName: 'Fill in a memo', defaultDescription: 'Fill a Word memo template, one memo for each row.',
+    defaultConfig: { template: '' }, required: ['template'],
+  },
+  {
     type: 'HTTP_REQUEST', label: 'HTTP request', category: 'network', isSource: true,
     blurb: 'Fetch data from an endpoint',
     defaultName: 'Fetch data', defaultDescription: 'Request data from an endpoint.',

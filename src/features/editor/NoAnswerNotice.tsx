@@ -14,10 +14,12 @@ interface Props {
   /** Called after sample data was added, so the screen can check the library again. */
   onDataAdded: () => Promise<void> | void;
   compact?: boolean;
+  /** It writes memos, so it is built again on the memo page. */
+  memo?: boolean;
 }
 
 /** Why there is no answer, in plain words, with the one or two things that fix it. Shown first, before any result. */
-export function NoAnswerNotice({ why, request, onFocusNode, onDataAdded, compact }: Props) {
+export function NoAnswerNotice({ why, request, onFocusNode, onDataAdded, compact, memo }: Props) {
   const { notify } = useWorkspace();
   const [adding, setAdding] = useState(false);
   const addSamples = async () => {
@@ -34,7 +36,7 @@ export function NoAnswerNotice({ why, request, onFocusNode, onDataAdded, compact
   };
 
   const rebuild = (
-    <Link className="btn btn--secondary btn--sm" to="/generate" state={{ prompt: request, auto: true }}><RotateCcw size={15} aria-hidden /> Build it again</Link>
+    <Link className="btn btn--secondary btn--sm" to="/generate" state={{ prompt: request, auto: !memo, memo }}><RotateCcw size={15} aria-hidden /> Build it again</Link>
   );
   const upload = <Link className="btn btn--secondary btn--sm" to="/knowledge?tab=data"><Upload size={15} aria-hidden /> Upload a file</Link>;
 
@@ -56,7 +58,7 @@ export function NoAnswerNotice({ why, request, onFocusNode, onDataAdded, compact
             <>
               {/* A plan written for another table usually names that table's columns too, so building it again comes first. */}
               {request && (
-                <Link className="btn btn--primary btn--sm" to="/generate" state={{ prompt: request, auto: true }}><RotateCcw size={15} aria-hidden /> Build it again</Link>
+                <Link className="btn btn--primary btn--sm" to="/generate" state={{ prompt: request, auto: !memo, memo }}><RotateCcw size={15} aria-hidden /> Build it again</Link>
               )}
               {why.stepId && <Button size="sm" onClick={() => onFocusNode(why.stepId!)}>Choose a table</Button>}
               {upload}

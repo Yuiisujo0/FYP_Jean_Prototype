@@ -6,7 +6,7 @@ import { gsap } from 'gsap';
 import { LogoMark } from '../../components/Logo';
 import { EXAMPLES, EXAMPLE_LABELS } from '../../data/examples';
 import { greeting } from '../../lib/format';
-import { useFileDrop } from '../../state/useFileDrop';
+import { ATTACH_LABEL, useFileDrop } from '../../state/useFileDrop';
 import { useWorkspace } from '../../state/WorkspaceContext';
 import { createBackdrop, type Scene } from './backdrop';
 import './Landing.css';
@@ -90,8 +90,8 @@ function LandingView({ reveal, onClose }: { reveal: boolean; onClose: () => void
   const input = useRef<HTMLInputElement>(null);
   const canvases = useRef<{ web: HTMLCanvasElement | null; webBloom: HTMLCanvasElement | null; orb: HTMLCanvasElement | null; orbBloom: HTMLCanvasElement | null }>({ web: null, webBloom: null, orb: null, orbBloom: null });
   const finish = useRef<(instant?: boolean) => void>(() => {});
-  // A CSV or Excel file dropped anywhere on the cover, or chosen with the paperclip, goes to the Data library with what was typed.
-  const files = useFileDrop(() => prompt, () => finish.current(true));
+  // A file dropped anywhere on the cover, or chosen with the paperclip, is added with what was typed.
+  const files = useFileDrop(() => prompt, { leave: () => finish.current(true) });
   const go = useRef<() => void>(() => {});
   const typed = useRef(0);
   const closeRef = useRef(onClose);
@@ -320,7 +320,7 @@ function LandingView({ reveal, onClose }: { reveal: boolean; onClose: () => void
             <form className="landing__chat landing__intro" data-exit onSubmit={submit}>
               <Sparkles size={20} aria-hidden />
               <input ref={input} value={prompt} onChange={e => setPrompt(e.target.value)} aria-label="Describe the list or total you need" placeholder="Describe the list or total you need" autoComplete="off" />
-              <button type="button" className="attach" onClick={files.pick} aria-label="Add a CSV or Excel file" title="Add a CSV or Excel file"><Paperclip size={19} aria-hidden /></button>
+              <button type="button" className="attach" onClick={files.pick} aria-label={ATTACH_LABEL} title={ATTACH_LABEL}><Paperclip size={19} aria-hidden /></button>
               {files.input}
               <button type="submit" className="landing__send">Generate <ArrowRight size={18} aria-hidden /></button>
             </form>

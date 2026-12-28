@@ -39,7 +39,8 @@ export function whyNoAnswer(steps: Step[], datasets: DatasetRef[] | null): NoAns
       };
   }
 
-  if (!steps.some(s => READS.has(s.type))) {
+  // One memo written from the request alone needs no table.
+  if (!steps.some(s => READS.has(s.type) || s.type === 'MEMO')) {
     return datasets.length === 0
       ? {
         kind: 'no_data',

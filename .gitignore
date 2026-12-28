@@ -13,6 +13,9 @@ backend/connections.json
 
 tests/shots/
 
+# the university's own Word templates: used on this computer only, not published (src/lib/templateStore.ts)
+unimas-templates/
+
 backend/eval/runs/eval.db
 
 backend/.env

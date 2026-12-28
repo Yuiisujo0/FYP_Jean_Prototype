@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { NodeIcon } from '../../components/NodeIcon';
 import { Button, IconButton } from '../../components/ui/Button';
 import { categoryOf, kindOf, labelOf } from '../../data/nodeKinds';
+import { MemoSettings } from '../memo/MemoSettings';
 import { useDatasets } from '../../state/useDatasets';
 import type { Step } from '../../types';
 
@@ -86,7 +87,7 @@ export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }:
 
       <div className="insp__params">
         <h4>Parameters</h4>
-        {params.map(([key, value]) => (
+        {step.type === 'MEMO' ? <MemoSettings step={step} onConfig={config => onPatch(step.id, { config })} /> : params.map(([key, value]) => (
           <div className="field" key={key}>
             <label className="field__label insp__key" htmlFor={`cfg-${key}`}>
               {(isEmail && EMAIL_LABELS[key]) || key.replaceAll('_', ' ')}
@@ -130,7 +131,7 @@ export function Inspector({ step, several, onPatch, onDelete, onDeleteSeveral }:
             )}
           </div>
         ))}
-        {adding ? (
+        {step.type === 'MEMO' ? null : adding ? (
           <div className="insp__add">
             <input
               className="input"

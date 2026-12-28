@@ -142,7 +142,7 @@ export function reportSheets(r: ReportInput): Sheet[] {
     for (const e of result.exceptions) {
       const note = (decisions.accepted[e.id] ?? '').trim();
       const decision = e.severity === 'warning' ? 'Shown to the reviewer' : note ? `Accepted: ${note}` : 'OPEN';
-      review.push([e.severity, names.get(e.stepId) ?? e.stepName, e.message, rowList(e.rows), decision]);
+      review.push([e.severity, names.get(e.stepId) ?? e.stepName, e.message, e.other ? `${e.other.dataset}: ${rowList(e.other.rows)}` : rowList(e.rows), decision]);
     }
   }
   if (reg) {

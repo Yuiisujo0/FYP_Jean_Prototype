@@ -7,6 +7,7 @@ import { explainStep } from '../../lib/explain';
 import { useFirstShow } from '../../lib/motion';
 import { errorCount } from '../../lib/validate';
 import { downloadCsv } from './CheckPanel';
+import { MemoAnswer, memosOf } from '../memo/MemoAnswer';
 import { ResultChart } from './ResultChart';
 import { ApproveBox, NeedsYourEye, ReviewTotals } from './ReviewPanel';
 import { useDatasets } from '../../state/useDatasets';
@@ -16,8 +17,8 @@ const RESULT_ROWS = 50;
 const PREVIEW_ROWS = 5;
 
 /** Step types that only read and reshape data in this browser. A workflow made of these is safe to run without asking. */
-// An email step is safe too: a run only fills in the emails, and nothing is sent even after approval (each opens as a draft).
-const SAFE_TYPES = new Set(['INPUT', 'READ_CSV', 'FILTER', 'TRANSFORM', 'EMAIL', 'OUTPUT']);
+// An email or a memo step is safe too: a run only fills in the emails, and nothing is sent even after approval (each opens as a draft).
+const SAFE_TYPES = new Set(['INPUT', 'READ_CSV', 'FILTER', 'TRANSFORM', 'EMAIL', 'MEMO', 'OUTPUT']);
 export const runsWithoutSideEffects = (editor: FlowEditor) => editor.ordered.length > 0 && editor.ordered.every(s => SAFE_TYPES.has(s.type));
 
 /** Where a section stands: `done` shows a tick, `todo` asks for a decision, `ready` can be acted on, `wait` is not open yet. */
@@ -36,7 +37,7 @@ function Section({ no, title, note, state, lead, children }: { no: number; title
 }
 
 /** "Not what you meant?": a change in plain words, made by the same AI as Ask. The answer is run again afterwards. */
-function ChangeBox({ busy, onSubmit }: { busy: boolean; onSubmit: (text: string) => Promise<{ text: string; ok: boolean }> }) {
+function ChangeBox({ busy, placeholder, onSubmit }: { busy: boolean; placeholder: string; onSubmit: (text: string) => Promise<{ text: string; ok: boolean }> }) {
   const [text, setText] = useState('');
   const [reply, setReply] = useState<{ text: string; ok: boolean } | null>(null);
   const submit = async () => {
@@ -59,7 +60,7 @@ function ChangeBox({ busy, onSubmit }: { busy: boolean; onSubmit: (text: string)
           id="rv-change"
           className="input"
           value={text}
-          placeholder="Only keep the name and fine columns…"
+          placeholder={placeholder}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && void submit()}
         />
@@ -77,6 +78,7 @@ function ChangeBox({ busy, onSubmit }: { busy: boolean; onSubmit: (text: string)
  */
 function RunFailed({ editor, request, onShowSteps }: { editor: FlowEditor; request: string; onShowSteps: () => void }) {
   const missingData = editor.runError.includes('No dataset matches');
+  const isMemo = editor.ordered.some(s => s.type === 'MEMO');
   return (
     <div className="rv__problem" role="alert">
       <AlertCircle size={18} aria-hidden />
@@ -86,7 +88,7 @@ function RunFailed({ editor, request, onShowSteps }: { editor: FlowEditor; reque
         <div className="rv__actions">
           {missingData && <Link className="btn btn--primary btn--sm" to="/knowledge?tab=data"><Database size={15} aria-hidden /> Open Data library</Link>}
           {request && (
-            <Link className={`btn ${missingData ? 'btn--secondary' : 'btn--primary'} btn--sm`} to="/generate" state={{ prompt: request, auto: true }}>
+            <Link className={`btn ${missingData ? 'btn--secondary' : 'btn--primary'} btn--sm`} to="/generate" state={{ prompt: request, auto: !isMemo, memo: isMemo }}>
               <RotateCcw size={15} aria-hidden /> Build it again
             </Link>
           )}
@@ -163,7 +165,7 @@ function OtherFile({ editor }: { editor: FlowEditor }) {
   );
 }
 
-function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor; request: string; onRun: () => void; onShowSteps: () => void }) {
+function TheAnswer({ editor, request, onRun, onShowSteps, at, onAt }: { editor: FlowEditor; request: string; onRun: () => void; onShowSteps: () => void; at: number; onAt: (i: number) => void }) {
   const { result, running, runError, issues, preview, stale } = editor;
   const errors = errorCount(issues);
   // The first time this result is on screen its rows settle in after the totals; later visits just show them.
@@ -175,11 +177,9 @@ function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor
   if (runError) return <RunFailed editor={editor} request={request} onShowSteps={onShowSteps} />;
 
   if (result) {
-    return (
+    const memos = memosOf(editor);
+    const table = (
       <>
-        <SinceApproved editor={editor} />
-        <ReviewTotals editor={editor} />
-        <ResultChart result={result} />
         {result.columns.length > 0 && result.rows.length > 0 ? (
           <div className={`rv__table ${play ? 'is-playing' : ''}`}>
             <table className="check__table">
@@ -193,9 +193,17 @@ function TheAnswer({ editor, request, onRun, onShowSteps }: { editor: FlowEditor
           </div>
         ) : <p className="check__hint">No rows in the result. If you expected some, check the steps below.</p>}
         {result.rows.length > RESULT_ROWS && <p className="check__hint">Showing the first {RESULT_ROWS} of {result.rows.length} rows. Download for all of them.</p>}
+      </>
+    );
+    return (
+      <>
+        <SinceApproved editor={editor} />
+        {!memos?.single && <ReviewTotals editor={editor} />}
+        {memos ? <MemoAnswer editor={editor} batch={memos} request={request} at={at} onAt={onAt} onRun={onRun} /> : <ResultChart result={result} />}
+        {!memos ? table : !memos.single && <details className="memo__rows"><summary>The rows these memos come from</summary>{table}</details>}
         <div className="rv__actions">
-          {result.columns.length > 0 && <Button size="sm" icon={<Download size={15} />} onClick={() => downloadCsv(result, editor.name)}>Download CSV</Button>}
-          <Button size="sm" variant={stale ? 'primary' : undefined} icon={<Play size={14} />} onClick={onRun}>Run again</Button>
+          {result.columns.length > 0 && !memos && <Button size="sm" icon={<Download size={15} />} onClick={() => downloadCsv(result, editor.name)}>Download CSV</Button>}
+          <Button size="sm" variant={stale && !memos ? 'primary' : undefined} icon={<Play size={14} />} onClick={onRun}>Run again</Button>
           <OtherFile editor={editor} />
         </div>
       </>
@@ -256,6 +264,8 @@ interface Props {
  */
 export function ResultView({ editor, request, onRun, onShowSteps, onFocusNode, onRefine, notice, blocked }: Props) {
   const { result, gate, ordered, checks } = editor;
+  // Which memo is open. Kept here so it stays open while the memos are updated.
+  const [memoAt, setMemoAt] = useState(0);
   const toReview = result ? result.exceptions.length + editor.assumptions.length : 0;
   // What is still waiting for a decision. The sections' markers follow it, so what is left to do can be seen at a glance.
   const open = gate ? gate.openCritical.length + gate.unconfirmed.length : 0;
@@ -272,7 +282,7 @@ export function ResultView({ editor, request, onRun, onShowSteps, onFocusNode, o
         <div className="rv__main">
         <Section no={1} title="The answer" lead state={answered ? 'done' : undefined}>
           {notice}
-          {!blocked && <TheAnswer editor={editor} request={request} onRun={onRun} onShowSteps={onShowSteps} />}
+          {!blocked && <TheAnswer editor={editor} request={request} onRun={onRun} onShowSteps={onShowSteps} at={memoAt} onAt={setMemoAt} />}
         </Section>
 
         <Section no={2} title="What the AI understood" note="the steps, in plain words">
@@ -288,7 +298,10 @@ export function ResultView({ editor, request, onRun, onShowSteps, onFocusNode, o
           {editor.secondOpinion && editor.secondOpinion.outcome !== 'different' && (
             <p className="check__hint"><span>{editor.secondOpinion.detail}</span></p>
           )}
-          <ChangeBox busy={editor.refining} onSubmit={onRefine} />
+          {/* A single memo has no steps to change in words: its details are changed on the memo. */}
+          {!(ordered.some(s => s.type === 'MEMO') && !ordered.some(s => s.type === 'READ_CSV')) && (
+            <ChangeBox busy={editor.refining} onSubmit={onRefine} placeholder={ordered.some(s => s.type === 'MEMO') ? 'Only the ones doing an MSc…' : 'Only keep the name and fine columns…'} />
+          )}
           <button type="button" className="rv__link" onClick={onShowSteps}>See how it was done, step by step <ArrowRight size={14} aria-hidden /></button>
         </Section>
         </div>
@@ -298,7 +311,7 @@ export function ResultView({ editor, request, onRun, onShowSteps, onFocusNode, o
             <Section no={3} title="What needs your eye" state={open ? 'todo' : 'done'} note={!toReview ? 'nothing to decide' : open ? `${open} to decide` : 'all decided'}>
               <NeedsYourEye editor={editor} onFocusNode={onFocusNode} />
             </Section>
-            <Section no={4} title="Approve and send" state={editor.approvalForResult ? 'done' : gate.canApprove ? 'ready' : 'wait'}>
+            <Section no={4} title={ordered.some(s => s.type === 'MEMO') ? 'Approve and download' : 'Approve and send'} state={editor.approvalForResult ? 'done' : gate.canApprove ? 'ready' : 'wait'}>
               <ApproveBox editor={editor} />
             </Section>
           </aside>

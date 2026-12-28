@@ -7,6 +7,7 @@
  */
 import { GenerationFailed, ProviderUnavailable, type AiLike } from '../../src/pipeline/ai.ts';
 import { generateWorkflow } from '../../src/pipeline/generate.ts';
+import { MAX_BLANKS, planMemoList, readMemoRequest, type MemoBlank, type MemoList, type MemoRetry } from '../../src/pipeline/memo.ts';
 import { refineWorkflow, reviseWorkflow, type StepInput } from '../../src/pipeline/refine.ts';
 import type { DatasetBrief } from '../../src/pipeline/types.ts';
 
@@ -138,6 +139,35 @@ function readStepsAndDatasets(body: Record<string, unknown>): { steps: StepInput
   return { steps, datasets };
 }
 
+/** Filling a memo: the request and the names of the template's blanks. The template itself stays in the browser. */
+export function parseMemoBody(text: string): { request: string; blanks: MemoBlank[]; list?: MemoList; retry?: MemoRetry } | Failure {
+  const body = readJsonObject(text);
+  if ('error' in body) return body as Failure;
+  if (typeof body.request !== 'string') return { error: '“request” must be text.' };
+  const request = body.request.trim();
+  if (request.length < 3 || request.length > MAX_PROMPT) return { error: `The request must be 3 to ${MAX_PROMPT} characters.` };
+  const raw = body.blanks;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_BLANKS) return { error: `“blanks” must be a list of 1 to ${MAX_BLANKS} items.` };
+  const blanks: MemoBlank[] = [];
+  for (const b of raw) {
+    const { id, label, english } = (b ?? {}) as Partial<Record<keyof MemoBlank, unknown>>;
+    if (typeof id !== 'string' || !/^[a-z0-9_]{1,60}$/.test(id) || typeof label !== 'string' || !label || label.length > 200 || typeof english !== 'string' || english.length > 100) {
+      return { error: 'Each blank needs an id and a label that are short text.' };
+    }
+    blanks.push({ id, label, english });
+  }
+  if (body.list === undefined) return { request, blanks };
+  // Memos from a list: its name and columns. A row is never sent.
+  const read = readDatasets([body.list]);
+  if ('error' in read) return read as Failure;
+  const list = read[0];
+  if (!list?.columns.length) return { error: '“list” needs a name and columns.' };
+  if (body.retry === undefined) return { request, blanks, list };
+  const { condition, observation } = (body.retry ?? {}) as Partial<Record<keyof MemoRetry, unknown>>;
+  if (typeof condition !== 'string' || condition.length > 500 || typeof observation !== 'string' || observation.length > MAX_OBSERVATION) return { error: '“retry” is not valid.' };
+  return { request, blanks, list, retry: { condition, observation } };
+}
+
 /* ---------------- the handler ---------------- */
 
 /** Whatever goes wrong, the caller gets a short safe message and the details stay in the Worker's own log. */
@@ -181,7 +211,8 @@ async function route(request: Request, env: Env, now: number): Promise<Response>
   const isGenerate = request.method === 'POST' && url.pathname === '/api/generate';
   const isRefine = request.method === 'POST' && url.pathname === '/api/refine';
   const isRevise = request.method === 'POST' && url.pathname === '/api/revise';
-  if (isGenerate || isRefine || isRevise) {
+  const isMemo = request.method === 'POST' && url.pathname === '/api/memo';
+  if (isGenerate || isRefine || isRevise || isMemo) {
     if (env.AI_ENABLED === 'false') return reply({ detail: 'AI generation is switched off at the moment. The editor still works.', code: 'disabled' }, 503, origin);
 
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -199,6 +230,14 @@ async function route(request: Request, env: Env, now: number): Promise<Response>
           flow: r.flow, valid: r.valid, issues: r.issues, retrieved: r.retrieved,
           attempts: attemptsView(r.attempts), elapsedMs: r.elapsedMs, model: r.model, neurons: r.neurons,
         }, 200, origin);
+      }
+      if (isMemo) {
+        const parsed = parseMemoBody(text);
+        if ('error' in parsed) return reply({ detail: parsed.error }, 400, origin);
+        const options = { ai: env.AI, models: modelList };
+        return reply(parsed.list
+          ? await planMemoList(parsed.request, parsed.blanks, parsed.list, { ...options, retry: parsed.retry })
+          : await readMemoRequest(parsed.request, parsed.blanks, options), 200, origin);
       }
       let r;
       if (isRevise) {

@@ -11,7 +11,8 @@
  *
  * Pure functions apart from hashing (Web Crypto, available in browsers and in Node), tested in tests/review.test.ts.
  */
-import type { ApprovalRecord, RunException, RunResult, SinceRecord, Step } from '../types';
+import { perRow } from './memoStep.ts';
+import type { ApprovalRecord, PlannedAction, RunException, RunResult, SinceRecord, Step } from '../types';
 import { expressionColumns } from './calc.ts';
 import { methodKey, readSince, readSnapshot, snapshotOf, sourceOf } from './compareRuns.ts';
 import { dayNumber, longDate, readDate } from './dates.ts';
@@ -125,6 +126,16 @@ export function assumptionsFor(steps: Step[], result: RunResult): Assumption[] {
         add(step, 'email', `${n === null ? 'One email' : `${n} ${n === 1 ? 'email' : 'emails'}, one`} for each person in the result, to the address in “${c.to}”. Each opens as a draft after approval, and you send it yourself.`);
         break;
       }
+      case 'MEMO': {
+        const planned = result.actions?.find(a => a.kind === 'memo' && a.stepId === step.id);
+        if (!planned || planned.kind !== 'memo') break;
+        const same = Object.keys(planned.names).filter(id => c[id]?.trim() && !perRow(c[id]) && planned.memos[0]?.values[id] && planned.memos[0].values[id] !== 'x');
+        const n = planned.memos.length;
+        add(step, 'memo', planned.single
+          ? `One memo, “${planned.subject}”. Every detail on it was read and is right.`
+          : `${n} ${n === 1 ? 'memo' : 'memos'}, one for each row of the result, “${planned.subject}”.${same.length ? ` The same on every memo: ${same.map(id => `${planned.names[id]} “${planned.memos[0].values[id]}”`).join(', ')}.` : ''}`);
+        break;
+      }
       case 'DATABASE':
         add(step, 'save', (c.mode ?? '').trim().toLowerCase() === 'append'
           ? `Each run adds the rows to the table “${c.table}” again.`
@@ -153,7 +164,7 @@ export function reviewGate(result: RunResult, assumptions: Assumption[], decisio
   if (result.register && !result.register.balanced) blockers.push('The row totals do not add up, so this result cannot be approved.');
   const n = openCritical.filter(e => canAccept(e)).length;
   if (n) blockers.push(`${n} critical ${n === 1 ? 'exception needs' : 'exceptions need'} a decision: fix the workflow, or accept ${n === 1 ? 'it' : 'each'} with a reason.`);
-  if (unconfirmed.length) blockers.push(`${unconfirmed.length} ${unconfirmed.length === 1 ? 'assumption is' : 'assumptions are'} not confirmed yet.`);
+  if (unconfirmed.length) blockers.push(unconfirmed.length === 1 ? 'Tick 1 more box above to approve.' : `Tick the ${unconfirmed.length} boxes above to approve.`);
   return { canApprove: blockers.length === 0, openCritical, unconfirmed, blockers };
 }
 
@@ -173,8 +184,11 @@ export const workflowHash = (steps: Pick<Step, 'type' | 'config'>[]) => sha256(w
 /** The workflow without the file it reads: an approval of it still describes the same method run on a newer file. */
 export const methodHash = (steps: Pick<Step, 'type' | 'config'>[]) => sha256(methodKey(steps));
 
-export const tableHash = (t: { columns: string[]; rows: Record<string, string>[] }) =>
-  sha256(JSON.stringify([t.columns, t.rows.map(r => t.columns.map(c => r[c] ?? ''))]));
+/** The result's fingerprint. Memos are part of it: a memo dated today is not the memo that was approved last week. */
+export const tableHash = (t: { columns: string[]; rows: Record<string, string>[]; actions?: PlannedAction[] }) => {
+  const memos = (t.actions ?? []).flatMap(a => (a.kind === 'memo' ? a.memos.map(m => Object.entries(m.values).sort(([x], [y]) => (x < y ? -1 : 1))) : []));
+  return sha256(JSON.stringify([t.columns, t.rows.map(r => t.columns.map(c => r[c] ?? '')), ...(memos.length ? [memos] : [])]));
+};
 
 /** Builds the approval record. Throws if the gate is closed, so an approval can never skip the review. */
 export async function approve(

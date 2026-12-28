@@ -45,7 +45,7 @@ export function parseAiResult(result: unknown): AiReply {
 }
 
 /** Runs one model. A "JSON Mode couldn't be met" failure becomes a ModelOutputError; anything else is passed on. */
-export async function callModel(ai: AiLike, model: string, messages: unknown, schema: unknown, temperature: number): Promise<AiReply> {
+export async function callModel(ai: AiLike, model: string, messages: unknown, schema: unknown, temperature: number, maxTokens = 1200): Promise<AiReply> {
   let result: unknown;
   try {
     result = await ai.run(model, {
@@ -54,7 +54,7 @@ export async function callModel(ai: AiLike, model: string, messages: unknown, sc
       temperature,
       // gpt-oss thinks before it answers and the thinking counts against max_tokens: at 400 it often spent all of it
       // and returned nothing (finish_reason "length"). Think briefly and leave room for the answer.
-      max_tokens: 1200,
+      max_tokens: maxTokens,
       ...(/gpt-oss/i.test(model) ? { reasoning: { effort: 'low' } } : {}),
     });
   } catch (e) {

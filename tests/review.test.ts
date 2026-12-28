@@ -57,6 +57,9 @@ test('approval stays closed until critical exceptions are accepted with a reason
   assert.equal(gate.canApprove, false);
   assert.equal(gate.openCritical.length, 1);                 // Rahim's blank stock
   assert.equal(gate.unconfirmed.length, 4);
+  assert.ok(gate.blockers.includes('Tick the 4 boxes above to approve.'), gate.blockers.join(' | '));
+  const three = Object.fromEntries(assumptions.slice(1).map(a => [a.id, true]));
+  assert.ok(reviewGate(result, assumptions, { ...d, confirmed: three }).blockers.includes('Tick 1 more box above to approve.'));
 
   d.accepted[gate.openCritical[0].id] = 'ok';                // too short to count as a reason
   assert.equal(reviewGate(result, assumptions, d).openCritical.length, 1);
