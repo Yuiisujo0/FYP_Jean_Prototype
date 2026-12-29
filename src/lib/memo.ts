@@ -63,6 +63,23 @@ export function isInRequest(value: string, request: string, kind: MemoField['kin
   return mine.length === 1 && amounts(request).includes(mine[0]) && !/\p{L}/u.test(value.replace(/RM(?=\s*\d)/gi, ''));
 }
 
+/** Words that say what kind of memo it is, in English and Malay. */
+const KIND_OF_MEMO = new Set(('a an the my our new external research grant grants project memo memorandum letter form registration extension application appointment graduate assistant virement vote activity '
+  + 'geran luar projek penyelidikan surat borang pendaftaran perlanjutan permohonan lantikan pembantu penyelidik siswazah aktiviti vot baru saya kami').split(' '));
+const TITLE_BEFORE = /\b(?:title|titled|called|named|tajuk|tajuk projek|bertajuk|(?:title|project|tajuk|projek) (?:is|ialah|adalah))$/;
+
+/**
+ * "Register an external grant for Dr San" says what the memo is for, but a small model once gave "external grant for Dr San"
+ * as the title of the project. Such words are the title only when the person says so ("project title: ...") or quotes them.
+ */
+function isTheTask(value: string, request: string): boolean {
+  const v = words(value), text = ` ${words(request)} `;
+  const kind = v.split(/ ?\b(?:for|untuk|bagi)\b/)[0];
+  if (!kind || !kind.split(' ').every(w => KIND_OF_MEMO.has(w))) return false;
+  if (["\"", '“', "'", '‘'].some(q => request.toLowerCase().includes(q + value.toLowerCase()))) return false;
+  return !text.split(` ${v} `).slice(0, -1).some(before => TITLE_BEFORE.test(before));
+}
+
 const MALAY_MONTHS = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
 export function malayDate(day: number): string {
   const d = new Date(day * 86_400_000);
@@ -111,7 +128,8 @@ export function draftMemo(fields: MemoField[], request: string, offered: Record<
   const doubts: MemoDraft['doubts'] = {};
   for (const f of fields) {
     if (f.kind === 'tick') continue;
-    const value = withoutName((offered[f.id] ?? '').trim(), f);
+    const given = withoutName((offered[f.id] ?? '').trim(), f);
+    const value = f.id === 'title' && isTheTask(given, request) ? '' : given;
     if (value && isInRequest(value, request, f.kind)) entries[f.id] = { value: asWritten(value, f, today), source: 'yours' };
     else {
       if (value) doubts[f.id] = asWritten(value, f, today);

@@ -250,6 +250,13 @@ function runLook(xml: string, p: Paragraph): string {
 /** A tick in a font that has it, whatever font the template uses. */
 const TICK = '<w:r><w:rPr><w:rFonts w:ascii="Segoe UI Symbol" w:hAnsi="Segoe UI Symbol" w:eastAsia="Segoe UI Symbol" w:cs="Segoe UI Symbol"/><w:sz w:val="18"/></w:rPr><w:t>\u2713</w:t></w:r>';
 
+/**
+ * Word needs a line after a table, so a template that ends with a table has an empty one. When a long detail takes an extra
+ * line, that empty line alone lands on a new page. Without its height the memo stays on its page and looks the same.
+ */
+const EMPTY_END = /(<\/w:tbl><w:p(?: [^>]*)?)(?:\/>|>(?:<w:pPr>(?:(?!<\/w:pPr>|<w:sectPr)[\s\S])*<\/w:pPr>)?<\/w:p>)(?=<w:sectPr(?:(?!<w:p[ >])[\s\S])*<\/w:body>)/;
+const flatEnd = (xml: string) => xml.replace(EMPTY_END, '$1><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>');
+
 /** The template with these values written in. A blank without a value stays exactly as the template has it. */
 export function fillTemplate(template: Template, values: Record<string, string>): Uint8Array {
   const { files, xml, places } = template.source;
@@ -283,5 +290,5 @@ export function fillTemplate(template: Template, values: Record<string, string>)
     seen.add(key);
     out = out.slice(0, e.start) + e.text + out.slice(e.end);
   }
-  return zipSync({ ...files, [BODY]: strToU8(out) });
+  return zipSync({ ...files, [BODY]: strToU8(edits.length ? flatEnd(out) : out) });
 }

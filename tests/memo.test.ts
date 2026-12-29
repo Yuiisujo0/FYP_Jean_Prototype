@@ -135,3 +135,30 @@ test('the Worker answers /api/memo and refuses a bad body', async () => {
   assert.equal((await post({ request: 'Appoint Ali', blanks: [] })).status, 400);
   assert.ok('error' in parseMemoBody(JSON.stringify({ request: 'Appoint Ali', blanks: [{ id: 'A b', label: 'x', english: '' }] })));
 });
+
+test('what the memo is about is not the title of the project, unless the person says it is', () => {
+  const { fields } = readTemplate(docx(table([p(t('Tajuk Projek')), p(t(':')), p()], [p(t('Ketua Projek')), p(t(':')), p()])));
+  const title = (request: string, offered: string) => draftMemo(fields, request, { title: offered }, {}).entries.title?.value ?? null;
+  assert.equal(title('Prepare a memo to register an external grant for Dr San', 'External grant for Dr San'), null);
+  assert.equal(title('Prepare a memo to register an external grant', 'external grant'), null);
+  assert.equal(title('Sediakan memo pendaftaran geran luar untuk Dr San', 'pendaftaran geran luar'), null);
+  assert.equal(title('Appoint a graduate research assistant for my project', 'my project'), null);
+  // Real titles, also ones that use such words or that are announced as the title.
+  assert.equal(title('Register my external grant Smart Flood Warning for Sarawak Rivers', 'Smart Flood Warning for Sarawak Rivers'), 'Smart Flood Warning for Sarawak Rivers');
+  assert.equal(title('Register my external grant. The project is Research Grant for Rivers', 'Research Grant for Rivers'), 'Research Grant for Rivers');
+  assert.equal(title('Register my external grant, project title: External Grant for Rivers', 'External Grant for Rivers'), 'External Grant for Rivers');
+  assert.equal(title('Daftar geran luar. Tajuk projek Geran Luar untuk Sungai', 'Geran Luar untuk Sungai'), 'Geran Luar untuk Sungai');
+  assert.equal(title('Register “Research Project” as an external grant', 'Research Project'), 'Research Project');
+  // Left blank, and not called something the person never wrote.
+  assert.deepEqual(draftMemo(fields, 'Register an external grant for Dr San', { title: 'external grant for Dr San' }, {}).doubts, {});
+});
+
+test('the empty line after the last table takes no room, so a longer memo does not end with an empty page', () => {
+  const EMPTY = '<w:p w:rsidR="0050"><w:pPr><w:spacing w:after="200" w:line="276" w:lineRule="auto"/><w:rPr><w:sz w:val="22"/></w:rPr></w:pPr></w:p>', SECT = '<w:sectPr w:rsidR="0050"><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>';
+  const blank = table([p(t('Tajuk Projek')), p(t(':')), p()]);
+  const small = readTemplate(docx(blank + EMPTY + SECT));
+  const out = xmlOf(fillTemplate(small, { title: 'Flood' }));
+  assert.match(out, /<\/w:tbl><w:p w:rsidR="0050"><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"\/><w:rPr><w:sz w:val="2"\/><\/w:rPr><\/w:pPr><\/w:p><w:sectPr/);
+  // A last line with words, or an empty line after words, stays as the template has it.
+  for (const end of [p(t('Terima kasih')), p(t('Terima kasih')) + EMPTY]) assert.ok(xmlOf(fillTemplate(readTemplate(docx(blank + end + SECT)), { title: 'Flood' })).endsWith(`${end}${SECT}</w:body></w:document>`));
+});
